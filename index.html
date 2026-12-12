@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Depth Studio</title>
+<style>
+:root{
+  --bg:#14161a; --panel:#1c1f25; --line:#2c313a; --text:#e6e8ec; --muted:#8a93a3; --accent:#5fb3ff; --warn:#ffb454;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, "Apple SD Gothic Neo", "Pretendard", system-ui, sans-serif;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.5 var(--sans)}
+.app{display:grid;grid-template-columns:300px 1fr;height:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:15px;margin:0;letter-spacing:.02em}
+h1 small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+fieldset{border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;display:flex;flex-direction:column;gap:8px}
+legend{color:var(--muted);font-size:11px;padding:0 4px;text-transform:uppercase;letter-spacing:.08em}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px}
+label.row{flex-direction:row;align-items:center;gap:6px}
+.kv{display:flex;justify-content:space-between;color:var(--muted)}
+.kv b{color:var(--text);font-family:var(--mono);font-weight:400}
+input[type=range]{width:100%;accent-color:var(--accent)}
+select,input[type=number],button{background:#111318;color:var(--text);border:1px solid var(--line);border-radius:4px;padding:5px 7px;font:inherit}
+button{cursor:pointer}
+button.primary{background:var(--accent);color:#071522;border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+main{position:relative;display:flex;flex-direction:column;min-width:0}
+.stage{flex:1;display:grid;place-items:center;overflow:hidden;padding:16px;position:relative}
+#view{max-width:100%;max-height:100%;cursor:crosshair;background:#000}
+.drop{position:absolute;inset:16px;border:1px dashed var(--line);border-radius:8px;display:grid;place-items:center;color:var(--muted);text-align:center;pointer-events:none}
+.status{border-top:1px solid var(--line);padding:8px 14px;font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;gap:12px;align-items:center}
+progress{width:200px;accent-color:var(--accent)}
+.hint{color:var(--muted);font-size:11px}
+.warn{color:var(--warn)}
+#timeline{width:100%}
+.badge{position:absolute;top:24px;left:24px;background:rgba(0,0,0,.7);color:var(--warn);font:12px var(--mono);padding:4px 8px;border-radius:4px;pointer-events:none}
+.transport{border-top:1px solid var(--line);padding:10px 14px 8px;display:flex;flex-direction:column;gap:8px;background:var(--panel)}
+.bar{position:relative;height:26px;background:#0c0e12;border:1px solid var(--line);border-radius:4px;cursor:pointer;touch-action:none}
+.bar:focus-visible{outline:2px solid var(--accent)}
+.sel{position:absolute;top:0;bottom:0;background:rgba(95,179,255,.22);border-left:2px solid var(--accent);border-right:2px solid var(--accent)}
+.head{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 0 1px #000}
+.tctrl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tctrl button{min-width:34px}
+.tc{font-family:var(--mono);font-size:13px;padding:0 4px}
+.tc.dim{color:var(--muted);font-size:12px}
+.spacer{flex:1}
+.range2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.range2 input{width:100%}
+@media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <h1>Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
+
+  <fieldset>
+    <legend>1 · 소스</legend>
+    <label>이미지 또는 영상 파일<input id="srcFile" type="file" accept="image/*,video/*"></label>
+    <div class="hint">파일을 미리보기 영역에 끌어다 놓아도 됩니다.</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>2 · 깊이 소스</legend>
+    <label>방식
+      <select id="depthMode">
+        <option value="ai">AI 추정 (Depth Anything V2)</option>
+        <option value="file">직접 만든 뎁스맵 불러오기</option>
+      </select>
+    </label>
+    <div id="aiOpts" style="display:flex;flex-direction:column;gap:8px">
+      <label>모델
+        <select id="model">
+          <option value="onnx-community/depth-anything-v2-small">V2 Small · 빠름 (~25M)</option>
+          <option value="onnx-community/depth-anything-v2-base">V2 Base · 정밀 (~97M)</option>
+        </select>
+      </label>
+      <label>추정 해상도 (긴 변)
+        <select id="inferRes"><option>518</option><option selected>768</option><option>1024</option></select>
+      </label>
+    </div>
+    <div id="fileOpts" hidden>
+      <label>뎁스맵 (이미지 / 같은 길이의 영상)<input id="depthFile" type="file" accept="image/*,video/*"></label>
+      <div class="hint">흰색 = 가까움 기준. 반대라면 아래 '반전'을 켜세요.</div>
+    </div>
+    <label class="row"><input id="invert" type="checkbox"> 깊이 반전</label>
+    <label class="row"><input id="autoEst" type="checkbox"> 프레임을 옮기면 자동으로 깊이 추정</label>
+    <button id="analyze" class="primary" disabled>현재 프레임 깊이 추정</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>3 · 효과</legend>
+    <label>보기
+      <select id="look">
+        <option value="blur">렌즈 블러 (DOF)</option>
+        <option value="chroma">색 어긋남 (인쇄 판 어긋남 스타일)</option>
+        <option value="fog">대기 원근 (Fog)</option>
+        <option value="depth">뎁스맵 보기</option>
+        <option value="src">원본</option>
+      </select>
+    </label>
+    <label><span class="kv">초점 깊이 <b id="focusV">0.50</b></span><input id="focus" type="range" min="0" max="1" step="0.001" value="0.5"></label>
+    <div class="hint">미리보기를 클릭하면 그 지점에 초점이 맞습니다.</div>
+    <label><span class="kv">최대 블러 / 강도 (px) <b id="apertureV">16</b></span><input id="aperture" type="range" min="0" max="48" step="1" value="16"></label>
+    <label><span class="kv">초점 범위 <b id="bandV">0.04</b></span><input id="band" type="range" min="0" max="0.4" step="0.005" value="0.04"></label>
+    <label><span class="kv">앞쪽 블러 비율 <b id="nearV">1.00</b></span><input id="near" type="range" min="0" max="1.5" step="0.01" value="1"></label>
+  </fieldset>
+
+  <fieldset id="videoBox" hidden>
+    <legend>4 · 구간 추출</legend>
+    <label>프레임레이트 (원본과 같게)<input id="fps" type="number" min="1" max="60" value="24"></label>
+    <div class="range2">
+      <label>시작 (초)<input id="tIn" type="number" min="0" step="0.001" value="0"></label>
+      <label>끝 (초)<input id="tOut" type="number" min="0" step="0.001" value="0"></label>
+    </div>
+    <div class="hint" id="rangeInfo"></div>
+    <div class="hint">아래 재생바에서 I / O 키나 [ 시작 · 끝 ] 버튼으로도 지정할 수 있습니다.</div>
+    <label><span class="kv">범위 안정화 (스케일 깜빡임) <b id="rangeSmV">0.90</b></span><input id="rangeSm" type="range" min="0" max="0.98" step="0.01" value="0.9"></label>
+    <label><span class="kv">픽셀 시간 평활 (잔상 주의) <b id="pixSmV">0.30</b></span><input id="pixSm" type="range" min="0" max="0.9" step="0.01" value="0.3"></label>
+    <label class="row"><input id="outSrc" type="checkbox"> 원본 PNG 시퀀스 (같은 번호)</label>
+    <label class="row"><input id="outDepth" type="checkbox" checked> 뎁스 PNG 시퀀스</label>
+    <label class="row"><input id="outFx" type="checkbox"> 효과 적용 PNG 시퀀스</label>
+    <div class="btns"><button id="runAll" disabled>구간 프레임 처리 → ZIP</button><button id="cancel" disabled>중지</button></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>내보내기</legend>
+    <div class="btns">
+      <button id="saveDepth" disabled>뎁스 PNG</button>
+      <button id="saveFx" disabled>효과 PNG</button>
+    </div>
+    <div class="hint">뎁스맵은 8-bit 그레이스케일(흰색 = 가까움). AE Camera Lens Blur, Resolve, Nuke ZDefocus에 그대로 넣을 수 있습니다.</div>
+  </fieldset>
+</aside>
+
+<main>
+  <div class="stage" id="stage">
+    <canvas id="view" width="960" height="540"></canvas>
+    <div class="drop" id="drop">이미지나 영상을 여기에 놓으세요<br><span class="hint">처리는 전부 이 브라우저 안에서 이뤄지고, 파일은 어디로도 올라가지 않습니다.</span></div>
+    <div class="badge" id="badge" hidden></div>
+  </div>
+  <div class="transport" id="transport" hidden>
+    <div class="bar" id="bar" role="slider" aria-label="재생 위치" tabindex="0"><div class="sel" id="sel"></div><div class="head" id="head"></div></div>
+    <div class="tctrl">
+      <button id="bPrev" title="이전 프레임 (←, Shift+← = 10프레임)" aria-label="이전 프레임">◀︎❙</button>
+      <button id="bPlay" title="재생 / 정지 (Space)" aria-label="재생">▶︎</button>
+      <button id="bNext" title="다음 프레임 (→, Shift+→ = 10프레임)" aria-label="다음 프레임">❙▶︎</button>
+      <span class="tc" id="tc">00:00:00:00</span><span class="tc dim" id="fr">F 0</span>
+      <span class="spacer"></span>
+      <label class="row"><input type="checkbox" id="loopRange" checked> 구간 반복</label>
+      <button id="bIn" title="현재 프레임을 시작점으로 (I)">[ 시작</button>
+      <button id="bOut" title="현재 프레임을 끝점으로 (O)">끝 ]</button>
+      <button id="bAll" title="구간을 영상 전체로">전체</button>
+      <button id="bExport" class="primary">구간 → PNG 시퀀스</button>
+    </div>
+  </div>
+  <div class="status"><span id="status">대기 중</span><progress id="prog" value="0" max="1" hidden></progress></div>
+</main>
+</div>
+
+<video id="vid" muted playsinline preload="auto" hidden></video>
+<video id="dvid" muted playsinline preload="auto" hidden></video>
+
+<script type="module">
+import { pipeline, RawImage, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
+env.allowLocalModels = false;
+
+const $ = id => document.getElementById(id);
+const view = $('view');
+const gl = view.getContext('webgl', { preserveDrawingBuffer: true, premultipliedAlpha: false });
+const vid = $('vid'), dvid = $('dvid');
+const MAX_PREVIEW = 1920;
+
+const state = {
+  kind: null,          // 'image' | 'video'
+  srcImg: null,        // HTMLImageElement
+  w: 0, h: 0,
+  depth: null,         // Float32Array normalized 0..1, 1 = near
+  dw: 0, dh: 0,
+  depthImg: null,      // user-supplied depth image
+  depthKind: null,
+  estimator: null, estimatorId: null,
+  lo: null, hi: null, prev: null,
+  cancel: false, busy: false,
+  t: 0, depthT: null, playing: false,
+};
+
+const frameCanvas = document.createElement('canvas');
+const fctx = frameCanvas.getContext('2d', { willReadFrequently: true });
+const depthCanvas = document.createElement('canvas');
+const dctx = depthCanvas.getContext('2d', { willReadFrequently: true });
+const inferCanvas = document.createElement('canvas');
+const ictx = inferCanvas.getContext('2d', { willReadFrequently: true });
+
+function setStatus(t, cls) { const s = $('status'); s.textContent = t; s.className = cls || ''; }
+function setProg(v) { const p = $('prog'); if (v == null) { p.hidden = true; } else { p.hidden = false; p.value = v; } }
+
+/* ---------------- WebGL ---------------- */
+const VS = `attribute vec2 p; varying vec2 uv; void main(){ uv = vec2(p.x*0.5+0.5, 0.5-p.y*0.5); gl_Position = vec4(p,0.,1.); }`;
+const FS = `
+precision highp float;
+varying vec2 uv;
+uniform sampler2D uColor, uDepth;
+uniform vec2 uPx;          // 1/size
+uniform float uFocus, uMax, uBand, uNear, uInvert;
+uniform int uLook;
+float near01(vec2 t){ float d = texture2D(uDepth, t).r; return uInvert > 0.5 ? 1.0 - d : d; }
+// circle of confusion in px: 0 inside the focus band, grows to uMax
+float coc(float d){
+  float diff = d - uFocus;                 // >0 : nearer than focus
+  float a = max(abs(diff) - uBand, 0.0) / max(1.0 - uBand, 1e-3);
+  float s = diff > 0.0 ? uNear : 1.0;
+  return clamp(a * 2.0, 0.0, 1.0) * uMax * s;
+}
+void main(){
+  vec3 c0 = texture2D(uColor, uv).rgb;
+  float d0 = near01(uv);
+  if (uLook == 3) { gl_FragColor = vec4(vec3(d0), 1.); return; }
+  if (uLook == 4 || uMax < 0.5) { gl_FragColor = vec4(c0, 1.); return; }
+  if (uLook == 2) { // fog: far = hazier
+    float f = clamp((uFocus - d0) / max(uFocus, 1e-3), 0.0, 1.0);
+    vec3 haze = vec3(0.78, 0.84, 0.92);
+    gl_FragColor = vec4(mix(c0, haze, f * clamp(uMax/48.0,0.,1.) * 1.4), 1.); return;
+  }
+  if (uLook == 1) { // chromatic misregistration grows with distance from focal plane
+    float o = coc(d0);
+    vec2 off = vec2(o * 0.6, o * 0.25) * uPx;
+    float r = texture2D(uColor, uv + off).r;
+    float g = c0.g;
+    float b = texture2D(uColor, uv - off).b;
+    gl_FragColor = vec4(r, g, b, 1.); return;
+  }
+  // lens blur: scatter-as-gather spiral (after D. Gustafsson's single-pass bokeh)
+  float far0 = 1.0 - d0;
+  float size0 = coc(d0);
+  vec3 col = c0; float tot = 1.0;
+  float scale = max(0.5, uMax / 16.0);
+  float radius = scale;
+  float ang = 0.0;
+  for (int i = 0; i < 600; i++) {
+    if (radius >= uMax) break;
+    vec2 t = uv + vec2(cos(ang), sin(ang)) * uPx * radius;
+    vec3 sc = texture2D(uColor, t).rgb;
+    float sd = near01(t);
+    float ss = coc(sd);
+    if (1.0 - sd > far0) ss = clamp(ss, 0.0, size0 * 2.0); // background can't bleed over sharper foreground
+    float m = smoothstep(radius - 0.5, radius + 0.5, ss);
+    col += mix(col / tot, sc, m);
+    tot += 1.0;
+    radius += scale / radius;
+    ang += 2.39996323;
+  }
+  gl_FragColor = vec4(col / tot, 1.);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n);
+function mkTex(unit) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128,128,128,255])); return t; }
+const texColor = mkTex(0), texDepth = mkTex(1);
+gl.uniform1i(U('uColor'), 0); gl.uniform1i(U('uDepth'), 1);
+
+function uploadColor() { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texColor); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frameCanvas); }
+function uploadDepth() { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texDepth); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, depthCanvas); }
+
+const LOOKS = { blur: 0, chroma: 1, fog: 2, depth: 3, src: 4 };
+function render() {
+  if (!state.kind) return;
+  gl.viewport(0, 0, view.width, view.height);
+  gl.uniform2f(U('uPx'), 1 / view.width, 1 / view.height);
+  gl.uniform1f(U('uFocus'), +$('focus').value);
+  gl.uniform1f(U('uMax'), +$('aperture').value * view.width / 1920);   // px relative to 1920 wide
+  gl.uniform1f(U('uBand'), +$('band').value);
+  gl.uniform1f(U('uNear'), +$('near').value);
+  gl.uniform1f(U('uInvert'), $('invert').checked ? 1 : 0);
+  const hasDepth = !!(state.depth || state.depthImg);
+  const live = hasDepth && depthValid() && !state.playing;
+  gl.uniform1i(U('uLook'), live ? LOOKS[$('look').value] : 4);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const b = $('badge');
+  if (state.kind === 'video' && !live && $('look').value !== 'src') {
+    b.hidden = false;
+    b.textContent = state.playing ? '재생 중 · 원본 표시 (멈추면 효과 적용)' : '이 프레임은 아직 깊이가 없습니다 · "현재 프레임 깊이 추정"을 누르세요';
+  } else b.hidden = true;
+}
+// depth computed for another frame must not be applied to this one
+function depthValid() {
+  if (state.kind !== 'video' || $('depthMode').value === 'file') return true;
+  const fps = +$('fps').value || 24;
+  return state.depthT != null && Math.abs(state.depthT - state.t) < 0.5 / fps;
+}
+let raf = 0; const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); };
+
+/* ---------------- sources ---------------- */
+function fitSize(w, h, max) { const s = Math.min(1, max / Math.max(w, h)); return [Math.round(w * s), Math.round(h * s)]; }
+function prepCanvases(w, h) {
+  [state.w, state.h] = fitSize(w, h, MAX_PREVIEW);
+  frameCanvas.width = view.width = state.w; frameCanvas.height = view.height = state.h;
+}
+async function loadSource(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  state.depth = null; state.prev = null; state.lo = state.hi = null; state.depthT = null;
+  if (state.playing) pause();
+  if (file.type.startsWith('video')) {
+    state.kind = 'video';
+    vid.src = url;
+    await new Promise((res, rej) => { vid.onloadeddata = res; vid.onerror = () => rej(new Error('이 영상 형식은 브라우저에서 열 수 없습니다. H.264 MP4나 WebM으로 바꿔 주세요.')); });
+    prepCanvases(vid.videoWidth, vid.videoHeight);
+    $('videoBox').hidden = false; $('transport').hidden = false;
+    $('tIn').value = 0; $('tOut').value = vid.duration.toFixed(3);
+    $('tIn').max = $('tOut').max = vid.duration.toFixed(3);
+    await seek(0.5 / (+$('fps').value || 24));
+    updateRangeInfo();
+  } else {
+    state.kind = 'image';
+    const img = new Image(); img.src = url; await img.decode();
+    state.srcImg = img;
+    prepCanvases(img.naturalWidth, img.naturalHeight);
+    $('videoBox').hidden = true; $('transport').hidden = true;
+    fctx.drawImage(img, 0, 0, state.w, state.h);
+  }
+  uploadColor();
+  $('drop').hidden = true;
+  $('analyze').disabled = false; $('runAll').disabled = state.kind !== 'video';
+  $('saveFx').disabled = false;
+  setStatus(`${file.name} · ${state.w}×${state.h}${state.kind === 'video' ? ` · ${vid.duration.toFixed(2)}s` : ''}`);
+  if ($('depthMode').value === 'file' && state.depthImg) await loadUserDepthFrame();
+  schedule();
+}
+function waitSeek(v, t) {
+  return new Promise(res => {
+    if (Math.abs(v.currentTime - t) < 1e-4 && v.readyState >= 2) return res();
+    const done = () => { v.removeEventListener('seeked', done); res(); };
+    v.addEventListener('seeked', done); v.currentTime = t;
+    setTimeout(done, 3000);
+  });
+}
+async function seek(t) {
+  t = Math.min(Math.max(0, t), Math.max(0, vid.duration - 1e-3));
+  await waitSeek(vid, t);
+  fctx.drawImage(vid, 0, 0, state.w, state.h);
+  state.t = t; updateTransport();
+  if (state.depthKind === 'video' && $('depthMode').value === 'file') { await waitSeek(dvid, Math.min(t, dvid.duration - 1e-3)); drawUserDepth(dvid); }
+}
+
+/* ---------------- depth ---------------- */
+async function getEstimator() {
+  const id = $('model').value;
+  if (state.estimator && state.estimatorId === id) return state.estimator;
+  const hasGPU = !!navigator.gpu && !!(await navigator.gpu.requestAdapter().catch(() => null));
+  const opts = { device: hasGPU ? 'webgpu' : 'wasm', dtype: hasGPU ? 'fp16' : 'q8',
+    progress_callback: p => { if (p.status === 'progress' && p.total) { setStatus(`모델 내려받는 중 · ${p.file} · ${(p.loaded / 1e6).toFixed(1)} / ${(p.total / 1e6).toFixed(1)} MB`); setProg(p.loaded / p.total); } } };
+  setStatus(`모델 준비 중 (${hasGPU ? 'WebGPU' : 'WASM · 느림'})…`);
+  try { state.estimator = await pipeline('depth-estimation', id, opts); }
+  catch (e) { if (hasGPU) { setStatus('WebGPU 실패, WASM으로 다시 시도…', 'warn'); state.estimator = await pipeline('depth-estimation', id, { ...opts, device: 'wasm', dtype: 'q8' }); } else throw e; }
+  state.estimatorId = id; setProg(null);
+  return state.estimator;
+}
+function percentiles(arr, lo, hi) {
+  const step = Math.max(1, Math.floor(arr.length / 40000)); const s = [];
+  for (let i = 0; i < arr.length; i += step) s.push(arr[i]);
+  s.sort((a, b) => a - b);
+  return [s[Math.floor(lo * (s.length - 1))], s[Math.floor(hi * (s.length - 1))]];
+}
+// raw inverse-depth (bigger = nearer) -> normalized near=1, with optional temporal stabilisation
+function normalize(raw, w, h, temporal) {
+  let [lo, hi] = percentiles(raw, 0.01, 0.99);
+  if (temporal && state.lo != null) { const k = +$('rangeSm').value; lo = state.lo * k + lo * (1 - k); hi = state.hi * k + hi * (1 - k); }
+  state.lo = lo; state.hi = hi;
+  const out = new Float32Array(w * h), span = Math.max(hi - lo, 1e-6);
+  for (let i = 0; i < out.length; i++) { const v = (raw[i] - lo) / span; out[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
+  if (temporal && state.prev && state.prev.length === out.length) {
+    const a = +$('pixSm').value;
+    for (let i = 0; i < out.length; i++) out[i] = state.prev[i] * a + out[i] * (1 - a);
+  }
+  state.prev = out;
+  return out;
+}
+function writeDepthCanvas(d, w, h) {
+  depthCanvas.width = w; depthCanvas.height = h;
+  const im = dctx.createImageData(w, h);
+  for (let i = 0, j = 0; i < d.length; i++, j += 4) { const v = Math.round(d[i] * 255); im.data[j] = im.data[j + 1] = im.data[j + 2] = v; im.data[j + 3] = 255; }
+  dctx.putImageData(im, 0, 0);
+  state.depth = d; state.dw = w; state.dh = h;
+  uploadDepth(); $('saveDepth').disabled = false;
+}
+async function estimateCurrent(temporal) {
+  const est = await getEstimator();
+  const [iw, ih] = fitSize(state.w, state.h, +$('inferRes').value);
+  inferCanvas.width = iw; inferCanvas.height = ih;
+  ictx.drawImage(frameCanvas, 0, 0, iw, ih);
+  const img = RawImage.fromCanvas ? RawImage.fromCanvas(inferCanvas) : await RawImage.fromURL(inferCanvas.toDataURL());
+  const out = await est(img);
+  const t = out.predicted_depth;
+  const [h, w] = t.dims.slice(-2);
+  const d = normalize(t.data, w, h, temporal);
+  writeDepthCanvas(d, w, h);
+  state.depthT = state.t;
+}
+function drawUserDepth(src) {
+  const w = state.w, h = state.h;
+  depthCanvas.width = w; depthCanvas.height = h;
+  dctx.drawImage(src, 0, 0, w, h);
+  const px = dctx.getImageData(0, 0, w, h).data, d = new Float32Array(w * h);
+  for (let i = 0; i < d.length; i++) d[i] = px[i * 4] / 255;
+  state.depth = d; state.dw = w; state.dh = h; uploadDepth(); $('saveDepth').disabled = false;
+}
+async function loadUserDepthFrame() {
+  if (state.depthKind === 'video') { await waitSeek(dvid, state.kind === 'video' ? Math.min(vid.currentTime, dvid.duration - 1e-3) : 0); drawUserDepth(dvid); }
+  else if (state.depthImg) drawUserDepth(state.depthImg);
+}
+
+/* ---------------- zip (store) ---------------- */
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+class Zip {
+  constructor() { this.parts = []; this.central = []; this.offset = 0; }
+  add(name, u8) {
+    const nb = new TextEncoder().encode(name), crc = crc32(u8);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, u8.length, true); h.setUint32(22, u8.length, true); h.setUint16(26, nb.length, true);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint32(16, crc, true); c.setUint32(20, u8.length, true); c.setUint32(24, u8.length, true); c.setUint16(28, nb.length, true); c.setUint32(42, this.offset, true);
+    this.parts.push(h.buffer, nb, u8); this.central.push(c.buffer, nb);
+    this.offset += 30 + nb.length + u8.length; this.count = (this.count || 0) + 1;
+  }
+  blob() {
+    const size = this.central.reduce((s, p) => s + p.byteLength, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, this.count, true); e.setUint16(10, this.count, true); e.setUint32(12, size, true); e.setUint32(16, this.offset, true);
+    return new Blob([...this.parts, ...this.central, e.buffer], { type: 'application/zip' });
+  }
+}
+const canvasPNG = c => new Promise(r => c.toBlob(b => b.arrayBuffer().then(a => r(new Uint8Array(a))), 'image/png'));
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+
+// depth exported at source preview res, white = near (respecting invert)
+const exportCanvas = document.createElement('canvas');
+function depthForExport() {
+  exportCanvas.width = state.w; exportCanvas.height = state.h;
+  const x = exportCanvas.getContext('2d'); x.imageSmoothingQuality = 'high';
+  x.filter = $('invert').checked ? 'invert(1)' : 'none';
+  x.drawImage(depthCanvas, 0, 0, state.w, state.h); x.filter = 'none';
+  return exportCanvas;
+}
+
+/* ---------------- batch ---------------- */
+// frame range [f0, f1) from the in/out fields; frame numbers stay absolute to the source timeline
+function frameRange() {
+  const fps = +$('fps').value || 24, dur = vid.duration || 0, total = Math.max(1, Math.floor(dur * fps));
+  const a = Math.min(Math.max(0, +$('tIn').value || 0), dur);
+  const bRaw = +$('tOut').value; const b = Math.min(bRaw > 0 ? bRaw : dur, dur);
+  const f0 = Math.min(Math.floor(a * fps + 0.05), total - 1);           // 0.05-frame tolerance for rounded seconds
+  const f1 = Math.min(total, Math.max(f0 + 1, Math.ceil(b * fps - 0.05)));
+  return { fps, f0, f1, n: f1 - f0, ok: b > a };
+}
+function updateRangeInfo() {
+  if (state.kind !== 'video') return;
+  const r = frameRange();
+  $('rangeInfo').textContent = r.ok
+    ? `${r.n}프레임 (프레임 ${r.f0}–${r.f1 - 1}) · ${(r.f0 / r.fps).toFixed(2)}s – ${(r.f1 / r.fps).toFixed(2)}s`
+    : '끝이 시작보다 뒤여야 합니다.';
+  $('rangeInfo').className = r.ok ? 'hint' : 'hint warn';
+  updateTransport();
+}
+
+/* ---------------- transport (play bar) ---------------- */
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+const fpsNow = () => +$('fps').value || 24;
+const curFrame = () => Math.floor(state.t * fpsNow() + 1e-6);
+const totalFrames = () => Math.max(1, Math.floor((vid.duration || 0) * fpsNow()));
+function timecode(f, fps) { const r = Math.round(fps); const s = Math.floor(f / r); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}:${pad(f % r)}`; }
+function updateTransport() {
+  if (state.kind !== 'video' || !vid.duration) return;
+  const dur = vid.duration, f = curFrame(), r = frameRange();
+  $('head').style.left = (state.t / dur * 100) + '%';
+  $('sel').style.left = (r.f0 / r.fps / dur * 100) + '%';
+  $('sel').style.width = (Math.max(0, r.f1 - r.f0) / r.fps / dur * 100) + '%';
+  $('tc').textContent = timecode(f, r.fps);
+  $('fr').textContent = `F ${f} / ${totalFrames() - 1}`;
+  $('bPlay').textContent = state.playing ? '❚❚' : '▶︎';
+  $('bPlay').setAttribute('aria-label', state.playing ? '정지' : '재생');
+}
+// seek + redraw, collapsing rapid requests (scrubbing) into the latest one
+let seekBusy = false, seekNext = null, autoTimer = 0;
+async function goTo(t) {
+  if (state.kind !== 'video' || state.busy) return;
+  seekNext = t; if (seekBusy) return;
+  seekBusy = true;
+  while (seekNext != null) { const tt = seekNext; seekNext = null; await seek(tt); uploadColor(); render(); }
+  seekBusy = false;
+  afterMove();
+}
+const goToFrame = f => goTo((Math.min(Math.max(0, f), totalFrames() - 1) + 0.5) / fpsNow());
+function afterMove() {
+  clearTimeout(autoTimer);
+  if (state.playing || state.busy) return;
+  if ($('depthMode').value === 'ai' && $('autoEst').checked && !depthValid())
+    autoTimer = setTimeout(() => $('analyze').click(), 250);
+}
+function play() {
+  if (state.kind !== 'video' || state.busy || state.playing) return;
+  const r = frameRange();
+  if ($('loopRange').checked && (curFrame() < r.f0 || curFrame() >= r.f1 - 1)) vid.currentTime = (r.f0 + 0.5) / r.fps;
+  state.playing = true; vid.play().catch(() => { state.playing = false; updateTransport(); });
+  const tick = () => {
+    if (!state.playing) return;
+    const rr = frameRange();
+    if ($('loopRange').checked && vid.currentTime >= rr.f1 / rr.fps) vid.currentTime = (rr.f0 + 0.5) / rr.fps;
+    if (vid.ended) { pause(); return; }
+    state.t = vid.currentTime;
+    fctx.drawImage(vid, 0, 0, state.w, state.h); uploadColor(); render(); updateTransport();
+    vid.requestVideoFrameCallback ? vid.requestVideoFrameCallback(tick) : requestAnimationFrame(tick);
+  };
+  tick();
+}
+function pause() {
+  if (!state.playing) return;
+  state.playing = false; vid.pause();
+  goToFrame(Math.floor(vid.currentTime * fpsNow()));   // snap to a frame centre
+}
+function setIn() { $('tIn').value = (curFrame() / fpsNow()).toFixed(3); updateRangeInfo(); }
+function setOut() { $('tOut').value = ((curFrame() + 1) / fpsNow()).toFixed(3); updateRangeInfo(); }
+function setAllRange() { $('tIn').value = 0; $('tOut').value = (vid.duration || 0).toFixed(3); updateRangeInfo(); }
+async function runAll() {
+  const r = frameRange();
+  if (!r.ok) { setStatus('구간을 확인하세요: 끝이 시작보다 뒤여야 합니다.', 'warn'); return; }
+  const fps = r.fps, n = r.n, f0 = r.f0;
+  const wantS = $('outSrc').checked, wantD = $('outDepth').checked, wantF = $('outFx').checked;
+  if (!wantS && !wantD && !wantF) { setStatus('내보낼 항목을 하나 이상 고르세요.', 'warn'); return; }
+  const needDepth = wantD || wantF;
+  if (state.playing) pause();
+  state.cancel = false; state.busy = true; state.lo = state.hi = state.prev = null;
+  $('runAll').disabled = $('bExport').disabled = true; $('cancel').disabled = false; $('analyze').disabled = true;
+  const zip = new Zip(); const t0 = performance.now();
+  try {
+    for (let i = 0; i < n && !state.cancel; i++) {
+      const frame = f0 + i;
+      await seek(frame / fps + 0.5 / fps);
+      uploadColor();
+      if (needDepth) { if ($('depthMode').value === 'ai') await estimateCurrent(true); else await loadUserDepthFrame(); }
+      render();
+      const num = String(frame).padStart(5, '0');
+      if (wantS) zip.add(`src/src_${num}.png`, await canvasPNG(frameCanvas));
+      if (wantD) zip.add(`depth/depth_${num}.png`, await canvasPNG(depthForExport()));
+      if (wantF) zip.add(`fx/fx_${num}.png`, await canvasPNG(view));
+      const el = (performance.now() - t0) / 1000, eta = el / (i + 1) * (n - i - 1);
+      setStatus(`프레임 ${i + 1}/${n} · ${el.toFixed(0)}s 경과 · 남은 시간 약 ${eta.toFixed(0)}s`); setProg((i + 1) / n);
+    }
+    if (zip.count) { download(zip.blob(), `depth_${fps}fps_f${String(f0).padStart(5, '0')}-${String(f0 + n - 1).padStart(5, '0')}.zip`); setStatus(`완료 · ${zip.count}개 파일을 ZIP으로 저장했습니다${state.cancel ? ' (중간에 멈춤)' : ''}.`); }
+  } catch (e) { console.error(e); setStatus('처리 실패: ' + e.message, 'warn'); }
+  state.busy = false; setProg(null);
+  $('runAll').disabled = $('bExport').disabled = false; $('cancel').disabled = true; $('analyze').disabled = false;
+  render();
+}
+
+/* ---------------- UI wiring ---------------- */
+for (const id of ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm']) {
+  const el = $(id), out = $(id + 'V');
+  const upd = () => { if (out) out.textContent = (+el.value).toFixed(id === 'aperture' ? 0 : 2); schedule(); };
+  el.addEventListener('input', upd); upd();
+}
+for (const id of ['look', 'invert']) $(id).addEventListener('change', schedule);
+$('srcFile').addEventListener('change', e => loadSource(e.target.files[0]).catch(err => setStatus(err.message, 'warn')));
+$('depthMode').addEventListener('change', () => { const f = $('depthMode').value === 'file'; $('aiOpts').hidden = f; $('fileOpts').hidden = !f; $('analyze').textContent = f ? '뎁스맵 적용' : '현재 프레임 깊이 추정'; });
+$('depthFile').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const url = URL.createObjectURL(file);
+  if (file.type.startsWith('video')) { state.depthKind = 'video'; dvid.src = url; await new Promise(r => dvid.onloadeddata = r); state.depthImg = dvid; }
+  else { state.depthKind = 'image'; const img = new Image(); img.src = url; await img.decode(); state.depthImg = img; }
+  if (state.kind) { await loadUserDepthFrame(); schedule(); setStatus('뎁스맵을 불러왔습니다.'); }
+});
+$('analyze').addEventListener('click', async () => {
+  if (state.busy) return; state.busy = true; $('analyze').disabled = true;
+  try {
+    if ($('depthMode').value === 'file') { if (!state.depthImg) throw new Error('먼저 뎁스맵 파일을 고르세요.'); await loadUserDepthFrame(); setStatus('뎁스맵 적용됨'); }
+    else { const t0 = performance.now(); state.lo = state.hi = state.prev = null; await estimateCurrent(false); setStatus(`깊이 추정 완료 · ${state.dw}×${state.dh} · ${((performance.now() - t0) / 1000).toFixed(2)}s · 미리보기를 클릭해 초점을 맞추세요`); }
+    schedule();
+  } catch (e) { console.error(e); setStatus('실패: ' + e.message, 'warn'); }
+  state.busy = false; $('analyze').disabled = false;
+});
+$('runAll').addEventListener('click', runAll);
+for (const id of ['tIn', 'tOut', 'fps']) $(id).addEventListener('input', updateRangeInfo);
+$('cancel').addEventListener('click', () => { state.cancel = true; });
+$('bPlay').addEventListener('click', () => state.playing ? pause() : play());
+$('bPrev').addEventListener('click', e => { if (state.playing) pause(); goToFrame(curFrame() - (e.shiftKey ? 10 : 1)); });
+$('bNext').addEventListener('click', e => { if (state.playing) pause(); goToFrame(curFrame() + (e.shiftKey ? 10 : 1)); });
+$('bIn').addEventListener('click', setIn);
+$('bOut').addEventListener('click', setOut);
+$('bAll').addEventListener('click', setAllRange);
+$('bExport').addEventListener('click', runAll);
+const bar = $('bar');
+const barTime = e => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (vid.duration || 0); };
+bar.addEventListener('pointerdown', e => {
+  if (state.busy) return;
+  if (state.playing) pause();
+  bar.setPointerCapture(e.pointerId);
+  goToFrame(Math.floor(barTime(e) * fpsNow()));
+  const move = ev => goToFrame(Math.floor(barTime(ev) * fpsNow()));
+  const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); };
+  bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up);
+});
+document.addEventListener('keydown', e => {
+  if (state.kind !== 'video' || state.busy) return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if ((tag === 'input' && e.target.type !== 'checkbox') || tag === 'select' || tag === 'textarea') return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); state.playing ? pause() : play(); }
+  else if (k === 'arrowleft') { e.preventDefault(); if (state.playing) pause(); goToFrame(curFrame() - (e.shiftKey ? 10 : 1)); }
+  else if (k === 'arrowright') { e.preventDefault(); if (state.playing) pause(); goToFrame(curFrame() + (e.shiftKey ? 10 : 1)); }
+  else if (k === 'i') setIn();
+  else if (k === 'o') setOut();
+});
+view.addEventListener('click', e => {
+  if (!state.depth) return;
+  const r = view.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / r.width * state.dw), y = Math.floor((e.clientY - r.top) / r.height * state.dh);
+  let v = state.depth[Math.min(state.dh - 1, Math.max(0, y)) * state.dw + Math.min(state.dw - 1, Math.max(0, x))];
+  if ($('invert').checked) v = 1 - v;
+  $('focus').value = v; $('focus').dispatchEvent(new Event('input'));
+});
+$('saveDepth').addEventListener('click', async () => download(new Blob([await canvasPNG(depthForExport())], { type: 'image/png' }), 'depth.png'));
+$('saveFx').addEventListener('click', async () => { render(); download(new Blob([await canvasPNG(view)], { type: 'image/png' }), 'fx.png'); });
+const stage = $('stage');
+stage.addEventListener('dragover', e => e.preventDefault());
+stage.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadSource(f).catch(err => setStatus(err.message, 'warn')); });
+setStatus(navigator.gpu ? '준비됨 · WebGPU 사용 가능' : '준비됨 · WebGPU 없음 → WASM으로 동작 (느림)');
+window.__depthStudio = { state, loadSource }; // for debugging
+</script>
+</body>
+</html>
