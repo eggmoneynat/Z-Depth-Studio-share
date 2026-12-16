@@ -67,7 +67,7 @@ a.dl{color:var(--accent);font-size:12px}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
 </style>
 </head>
-<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 01:15</div>
+<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 02:02</div>
 <div class="app">
 <aside>
   <h1>Z-Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
@@ -150,6 +150,15 @@ a.dl{color:var(--accent);font-size:12px}
     <div class="btns"><button id="copyAE" class="primary">AE 값 복사</button></div>
     <a class="dl" id="jsxLink" href="ZDepth_Studio.jsx" download>AE 스크립트 받기 (ZDepth_Studio.jsx)</a>
     <pre class="ae" id="aeInfo"></pre>
+    <details>
+      <summary>FOCUS 널 컨트롤 (AE에서 생기는 널)</summary>
+      <div class="hint">널 위치 = 초점. 옮기면 그 지점의 뎁스 값이 Blur Focal Distance가 된다. 위치 키프레임 = 랙 포커스.</div>
+      <div class="hint">Follow Depth: 켜면 매 프레임 널 위치의 뎁스를 읽어 초점으로. 끄면 Studio Focus 숫자로 고정.</div>
+      <div class="hint">Studio Focus: 스튜디오 초점 값 (0~1). Follow Depth를 끈 경우에만 쓰임. 직접 바꾸거나 키프레임 가능.</div>
+      <div class="hint">Sample Size (px): 널 주변 몇 px를 평균해 읽을지. 경계·노이즈에서 초점이 튀면 키운다.</div>
+      <div class="hint">Focus Offset: 읽은 값에 더하는 보정 (%). +는 가까운 쪽, −는 먼 쪽으로 초점을 민다.</div>
+      <div class="hint">Focus Readout: 지금 실제 초점 값 (읽기 전용, 빨간 숫자 = 표현식이 계산한 값).</div>
+    </details>
     <div class="hint">AE: 원본 레이어 + 뎁스 시퀀스 레이어 선택 → File › Scripts › Run Script File… → ZDepth_Studio.jsx → 창에 복사한 값을 붙여넣기 → Camera Lens Blur가 같은 값으로 걸리고 FOCUS 널이 생깁니다. 널을 옮기면 초점이 따라갑니다.</div>
   </fieldset>
 

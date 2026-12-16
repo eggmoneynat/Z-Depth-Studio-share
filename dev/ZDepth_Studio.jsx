@@ -25,6 +25,7 @@
 */
 (function () {
     var TITLE = "Z-Depth Studio";
+    var HELP = "FOCUS 널 컨트롤\n· 널 위치 = 초점. 옮기면 그 지점의 뎁스 값이 Blur Focal Distance가 된다. 위치 키프레임 = 랙 포커스.\n· Follow Depth: 켜면 매 프레임 널 위치의 뎁스를 읽어 초점으로. 끄면 Studio Focus 숫자로 고정.\n· Studio Focus: 스튜디오 초점 값 (0~1). Follow Depth를 끈 경우에만 쓰임. 직접 바꾸거나 키프레임 가능.\n· Sample Size (px): 널 주변 몇 px를 평균해 읽을지. 경계·노이즈에서 초점이 튀면 키운다.\n· Focus Offset: 읽은 값에 더하는 보정 (%). +는 가까운 쪽, −는 먼 쪽으로 초점을 민다.\n· Focus Readout: 지금 실제 초점 값 (읽기 전용, 빨간 숫자 = 표현식이 계산한 값).";
     var CLB = "ADBE Camera Lens Blur";
     function P(n) { return "ADBE Camera Lens Blur-00" + (n < 10 ? "0" : "") + n; }
     // 1 Radius · 3 Shape · 4 Roundness · 10 Layer · 11 Channel · 12 Placement · 13 Focal · 14 Invert
@@ -44,6 +45,7 @@
     w.alignChildren = "fill";
     w.add("statictext", undefined, "스튜디오의 \"AE 값 복사\" 내용을 붙여넣으세요 (비워 두면 기본값):");
     var box = w.add("edittext", [0, 0, 460, 150], "", { multiline: true, scrolling: true });
+    var help = w.add("statictext", [0, 0, 460, 132], HELP, { multiline: true });
     var g = w.add("group"); g.alignment = "right";
     g.add("button", undefined, "취소", { name: "cancel" });
     var ok = g.add("button", undefined, "적용", { name: "ok" });
@@ -115,6 +117,7 @@
         while (layerByName(name)) name = "FOCUS " + (n++);
         var nul = comp.layers.addNull();
         nul.name = name; nul.label = 11;
+        nul.comment = "Z-Depth Studio 초점: 널을 옮기면 그 위치의 뎁스로 초점. 컨트롤 설명은 스크립트 창·스튜디오 'FOCUS 널 컨트롤' 참고";
         nul.property("ADBE Transform Group").property("ADBE Position").setValue(
             pt ? [pt[0] * comp.width, pt[1] * comp.height] : [comp.width / 2, comp.height / 2]);
         var ctl = nul.property("ADBE Effect Parade");
