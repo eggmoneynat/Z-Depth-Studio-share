@@ -67,7 +67,7 @@ a.dl{color:var(--accent);font-size:12px}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
 </style>
 </head>
-<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 02:02</div>
+<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 02:52</div>
 <div class="app">
 <aside>
   <h1>Z-Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
@@ -116,6 +116,8 @@ a.dl{color:var(--accent);font-size:12px}
       <div class="hint">흰색 = 가까움 기준. 반대라면 아래 '반전'을 켜세요.</div>
     </div>
     <label class="row"><input id="invert" type="checkbox"> 깊이 반전</label>
+    <label><span class="kv">원경 늘리기 · 뎁스 감마 <b id="gammaV">1.00</b></span><input id="gamma" type="range" min="0.2" max="1" step="0.01" value="1"></label>
+    <div class="hint">1 = 그대로. 낮출수록 먼 쪽(어두운 영역)끼리의 차이가 벌어집니다 → 우주·태양처럼 검정 근처에 눌린 원경을 분리. 뎁스 PNG에도 반영 (재추정 불필요).</div>
     <label class="row"><input id="autoEst" type="checkbox"> 프레임을 옮기면 자동으로 깊이 추정</label>
     <button id="analyze" class="primary" disabled>현재 프레임 깊이 추정</button>
   </fieldset>
@@ -123,9 +125,9 @@ a.dl{color:var(--accent);font-size:12px}
   <fieldset>
     <legend>3 · 효과 = AE Camera Lens Blur</legend>
     <div class="views" id="views">
-      <button data-v="0" title="1">원본</button><button data-v="1" title="2">뎁스맵</button><button data-v="2" class="on" title="3">효과</button>
+      <button data-v="0" title="1">원본</button><button data-v="1" class="on" title="2">뎁스맵</button><button data-v="2" title="3">효과</button>
     </div>
-    <div class="btns"><button id="split" title="왼쪽 원본 · 오른쪽 선택한 보기. 가운데 선을 끌어 옮깁니다.">좌우 비교</button></div>
+    <div class="btns"><button id="split" class="on" title="왼쪽 원본 · 오른쪽 선택한 보기. 가운데 선을 끌어 옮깁니다.">좌우 비교</button></div>
     <label>효과
       <select id="look">
         <option value="blur">렌즈 블러 (DOF) · AE CLB와 같은 식</option>
@@ -133,7 +135,7 @@ a.dl{color:var(--accent);font-size:12px}
         <option value="fog">대기 원근 (Fog)</option>
       </select>
     </label>
-    <label><span class="kv">초점 · Blur Focal Distance <b id="focusV">0.50</b></span><input id="focus" type="range" min="0" max="1" step="0.001" value="0.5"></label>
+    <label><span class="kv">초점 · Blur Focal Distance <b id="focusV">0.01</b></span><input id="focus" type="range" min="0" max="1" step="0.001" value="0.012"></label>
     <div class="hint">미리보기를 클릭하면 그 지점에 초점이 맞고, 그 위치가 AE FOCUS 널 위치가 됩니다.</div>
     <label><span class="kv">블러 · Blur Radius (px, 가로 1920 기준) <b id="apertureV">16</b></span><input id="aperture" type="range" min="0" max="48" step="1" value="16"></label>
     <div class="hint" id="radiusInfo"></div>
@@ -259,9 +261,9 @@ precision highp float;
 varying vec2 uv;
 uniform sampler2D uColor, uDepth;
 uniform vec2 uPx;          // 1/size
-uniform float uFocus, uMax, uBand, uNear, uInvert, uSplit;
+uniform float uFocus, uMax, uBand, uNear, uSplit;
 uniform int uLook, uView;
-float near01(vec2 t){ float d = texture2D(uDepth, t).r; return uInvert > 0.5 ? 1.0 - d : d; }
+float near01(vec2 t){ return texture2D(uDepth, t).r; }   // 반전·감마는 paintDepth()에서 이미 반영
 // circle of confusion (radius px) — same curve as AE Camera Lens Blur (measured, AE 26.3):
 // radius = Blur Radius * |depth - focus| / max(focus, 1 - focus)  → the far end (0 or 1) always gets the full radius.
 // uBand / uNear are studio-only extras; 0 / 1 reproduce CLB exactly.
@@ -343,7 +345,6 @@ function render(fxOnly) {
   gl.uniform1f(U('uMax'), +$('aperture').value * view.width / 1920);   // px relative to 1920 wide
   gl.uniform1f(U('uBand'), +$('band').value);
   gl.uniform1f(U('uNear'), +$('near').value);
-  gl.uniform1f(U('uInvert'), $('invert').checked ? 1 : 0);
   const hasDepth = !!(state.depth || state.depthImg);
   const live = hasDepth && depthValid() && !state.playing;
   gl.uniform1i(U('uLook'), LOOKS[$('look').value] || 0);
@@ -457,12 +458,21 @@ function normalize(raw, w, h, temporal) {
   return out;
 }
 function writeDepthCanvas(d, w, h) {
+  state.depth = d; state.dw = w; state.dh = h;
+  paintDepth(); $('saveDepth').disabled = false;
+}
+// state.depth(0~1 실수) → 반전·감마 적용 → 8-bit 캔버스·텍스처. 감마를 8-bit로 바꾸기 전에 걸어 계단을 키우지 않음
+function paintDepth() {
+  if (!state.depth) return;
+  const d = state.depth, w = state.dw, h = state.dh, inv = $('invert').checked, g = +$('gamma').value;
   depthCanvas.width = w; depthCanvas.height = h;
   const im = dctx.createImageData(w, h);
-  for (let i = 0, j = 0; i < d.length; i++, j += 4) { const v = Math.round(d[i] * 255); im.data[j] = im.data[j + 1] = im.data[j + 2] = v; im.data[j + 3] = 255; }
+  for (let i = 0, j = 0; i < d.length; i++, j += 4) {
+    let v = inv ? 1 - d[i] : d[i]; if (g !== 1) v = Math.pow(Math.max(0, v), g);
+    im.data[j] = im.data[j + 1] = im.data[j + 2] = Math.round(v * 255); im.data[j + 3] = 255;
+  }
   dctx.putImageData(im, 0, 0);
-  state.depth = d; state.dw = w; state.dh = h;
-  uploadDepth(); $('saveDepth').disabled = false;
+  uploadDepth();
 }
 async function estimateCurrent(temporal) {
   const est = await getEstimator();
@@ -483,7 +493,7 @@ function drawUserDepth(src) {
   dctx.drawImage(src, 0, 0, w, h);
   const px = dctx.getImageData(0, 0, w, h).data, d = new Float32Array(w * h);
   for (let i = 0; i < d.length; i++) d[i] = px[i * 4] / 255;
-  state.depth = d; state.dw = w; state.dh = h; uploadDepth(); $('saveDepth').disabled = false;
+  state.depth = d; state.dw = w; state.dh = h; paintDepth(); $('saveDepth').disabled = false;
 }
 async function loadUserDepthFrame() {
   if (state.depthKind === 'video') { await waitSeek(dvid, state.kind === 'video' ? Math.min(vid.currentTime, dvid.duration - 1e-3) : 0); drawUserDepth(dvid); }
@@ -543,8 +553,7 @@ function depthForExport() {
   const [ow, oh] = depthOutSize();
   exportCanvas.width = ow; exportCanvas.height = oh;
   const x = exportCanvas.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
-  x.filter = $('invert').checked ? 'invert(1)' : 'none';
-  x.drawImage(depthCanvas, 0, 0, ow, oh); x.filter = 'none';
+  x.drawImage(depthCanvas, 0, 0, ow, oh);   // 반전·감마는 depthCanvas에 이미 반영
   return exportCanvas;
 }
 
@@ -659,17 +668,28 @@ async function runAll() {
 }
 
 /* ---------------- UI wiring ---------------- */
-for (const id of ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm']) {
+for (const id of ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm', 'gamma']) {
   const el = $(id), out = $(id + 'V');
   const upd = () => { if (out) out.textContent = (+el.value).toFixed(id === 'aperture' ? 0 : 2); schedule(); };
   el.addEventListener('input', upd); upd();
 }
-for (const id of ['look', 'invert']) $(id).addEventListener('change', schedule);
+$('look').addEventListener('change', schedule);
+// 뎁스 값(흰색 = 가까움, 반전·감마 반영)을 0~1 위치에서 읽기
+function depthAtPt(pt) {
+  const x = Math.min(state.dw - 1, Math.max(0, Math.floor(pt[0] * state.dw))), y = Math.min(state.dh - 1, Math.max(0, Math.floor(pt[1] * state.dh)));
+  let v = state.depth[y * state.dw + x];
+  if ($('invert').checked) v = 1 - v;
+  return Math.pow(Math.max(0, v), +$('gamma').value);
+}
+// 반전·감마가 바뀌면 클릭한 점의 초점도 다시 읽음
+function refocus() { paintDepth(); if (state.focusPt && state.depth) { $('focus').value = depthAtPt(state.focusPt); $('focus').dispatchEvent(new Event('input')); } schedule(); }
+$('invert').addEventListener('change', refocus);
+$('gamma').addEventListener('input', refocus);
 // slider moved by hand → the clicked point no longer defines focus
 $('focus').addEventListener('input', e => { if (e.isTrusted) state.focusPt = null; });
 
 /* ---------------- view: 원본 / 뎁스맵 / 효과 + 좌우 비교 ---------------- */
-state.view = 2; state.split = -1;
+state.view = 1; state.split = 0.5;   // 기본: 뎁스맵 + 좌우 비교 (왼쪽 원본)
 const VBTN = [...$('views').children];
 function setView(n) { state.view = n; VBTN.forEach(b => b.classList.toggle('on', +b.dataset.v === n)); schedule(); }
 VBTN.forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
@@ -718,6 +738,7 @@ function aeSettings() {
     focusPoint: state.focusPt ? state.focusPt.map(v => +v.toFixed(4)) : null,
     irisRoundness: 100, highlightGain: 0, linear: false, repeatEdge: true,
     studioOnly: { focusBand: +$('band').value, nearRatio: +$('near').value },
+    depthGamma: +$('gamma').value,   // 뎁스 PNG에 이미 반영됨 (기록용)
     source: { width: state.sw || 0, height: state.sh || 0 },
     depthPNG: state.sw ? depthOutSize() : null,
   };
@@ -795,10 +816,7 @@ view.addEventListener('click', e => {
   if (!state.depth || splitDragged) { splitDragged = false; return; }
   const r = view.getBoundingClientRect();
   state.focusPt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-  const x = Math.floor((e.clientX - r.left) / r.width * state.dw), y = Math.floor((e.clientY - r.top) / r.height * state.dh);
-  let v = state.depth[Math.min(state.dh - 1, Math.max(0, y)) * state.dw + Math.min(state.dw - 1, Math.max(0, x))];
-  if ($('invert').checked) v = 1 - v;
-  $('focus').value = v; $('focus').dispatchEvent(new Event('input'));
+  $('focus').value = depthAtPt(state.focusPt); $('focus').dispatchEvent(new Event('input'));
 });
 $('saveDepth').addEventListener('click', async () => download(new Blob([await canvasPNG(depthForExport())], { type: 'image/png' }), 'depth.png'));
 $('saveFx').addEventListener('click', async () => { render(true); const png = await canvasPNG(view); render(); download(new Blob([png], { type: 'image/png' }), 'fx.png'); });
@@ -806,6 +824,25 @@ const stage = $('stage');
 stage.addEventListener('dragover', e => e.preventDefault());
 stage.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadSource(f).catch(err => setStatus(err.message, 'warn')); });
 setStatus(navigator.gpu ? '준비됨 · WebGPU 사용 가능' : '준비됨 · WebGPU 없음 → WASM으로 동작 (느림)');
+// 기본 샘플: 페이지를 열면 예시 영상을 불러와 깊이까지 추정해 둔다 (파일을 넣으면 바로 바뀜)
+const SAMPLE = { url: 'sample/TEST_video_01.mp4', name: 'TEST_video_01.mp4', fps: 24, frame: 179, focusPoint: [0.5082, 0.3426], focus: 0.012 };
+async function loadSample() {
+  let blob;
+  try { const r = await fetch(SAMPLE.url); if (!r.ok) return; blob = await r.blob(); } catch (e) { return; }   // 파일로 연 경우 등: 샘플 없이 시작
+  if (state.kind) return;   // 그사이 사용자가 파일을 넣었으면 그대로 둠
+  try {
+    await loadSource(new File([blob], SAMPLE.name, { type: 'video/mp4' }));
+    $('fps').value = SAMPLE.fps; updateRangeInfo();
+    await goToFrame(SAMPLE.frame);
+    $('analyze').click();
+    while (state.busy) await new Promise(r => setTimeout(r, 200));
+    if (!state.depth) return;
+    state.focusPt = SAMPLE.focusPoint.slice();
+    $('focus').value = SAMPLE.focus; $('focus').dispatchEvent(new Event('input'));
+    setStatus(`샘플 영상 (${SAMPLE.name}) · 내 이미지·영상을 끌어놓거나 '파일 선택'으로 바꾸세요`);
+  } catch (e) { console.warn('sample', e); }
+}
+loadSample();
 window.__depthStudio = { state, loadSource }; // for debugging
 </script>
 </body>
