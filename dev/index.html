@@ -54,10 +54,20 @@ progress{width:200px;accent-color:var(--accent)}
 .spacer{flex:1}
 .range2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .range2 input{width:100%}
+.views{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.views button{padding:6px 0}
+.views button.on,#split.on{border-color:var(--accent);color:var(--accent)}
+.tag{position:fixed;z-index:2;background:rgba(0,0,0,.65);border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:11px;pointer-events:none}
+#view.splitting{cursor:crosshair}
+details{border-top:1px dashed var(--line);padding-top:6px}
+summary{cursor:pointer;color:var(--muted);font-size:11px}
+details[open]>summary{margin-bottom:6px}
+pre.ae{white-space:pre-wrap;font:10.5px/1.5 var(--mono);color:var(--muted);background:#111318;border:1px solid var(--line);border-radius:4px;padding:7px;margin:0}
+a.dl{color:var(--accent);font-size:12px}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
 </style>
 </head>
-<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 00:18</div>
+<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 01:15</div>
 <div class="app">
 <aside>
   <h1>Z-Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
@@ -86,7 +96,21 @@ progress{width:200px;accent-color:var(--accent)}
       <label>추정 해상도 (긴 변)
         <select id="inferRes"><option>518</option><option selected>768</option><option>1024</option></select>
       </label>
+      <div class="hint">추정 해상도 = 모델이 보는 크기 (디테일). 파일 크기는 아래 '뎁스 PNG 크기'로 정합니다.</div>
     </div>
+    <label>뎁스 PNG 크기 (내보내기)
+      <select id="depthOut">
+        <option value="source" selected>원본 크기</option>
+        <option value="preview">미리보기 크기 (긴 변 1920)</option>
+        <option value="custom">직접 입력</option>
+      </select>
+    </label>
+    <div class="range2" id="depthOutCustom" hidden>
+      <label>가로 px<input id="dOutW" type="number" min="16" max="16384" step="1"></label>
+      <label>세로 px<input id="dOutH" type="number" min="16" max="16384" step="1"></label>
+    </div>
+    <label class="row" id="dOutLockRow" hidden><input id="dOutLock" type="checkbox" checked> 원본 비율 유지</label>
+    <div class="hint" id="depthOutInfo"></div>
     <div id="fileOpts" hidden>
       <label>뎁스맵 (이미지 / 같은 길이의 영상)<input id="depthFile" type="file" accept="image/*,video/*"></label>
       <div class="hint">흰색 = 가까움 기준. 반대라면 아래 '반전'을 켜세요.</div>
@@ -97,21 +121,36 @@ progress{width:200px;accent-color:var(--accent)}
   </fieldset>
 
   <fieldset>
-    <legend>3 · 효과</legend>
-    <label>보기
+    <legend>3 · 효과 = AE Camera Lens Blur</legend>
+    <div class="views" id="views">
+      <button data-v="0" title="1">원본</button><button data-v="1" title="2">뎁스맵</button><button data-v="2" class="on" title="3">효과</button>
+    </div>
+    <div class="btns"><button id="split" title="왼쪽 원본 · 오른쪽 선택한 보기. 가운데 선을 끌어 옮깁니다.">좌우 비교</button></div>
+    <label>효과
       <select id="look">
-        <option value="blur">렌즈 블러 (DOF)</option>
+        <option value="blur">렌즈 블러 (DOF) · AE CLB와 같은 식</option>
         <option value="chroma">색 어긋남 (인쇄 판 어긋남 스타일)</option>
         <option value="fog">대기 원근 (Fog)</option>
-        <option value="depth">뎁스맵 보기</option>
-        <option value="src">원본</option>
       </select>
     </label>
-    <label><span class="kv">초점 깊이 <b id="focusV">0.50</b></span><input id="focus" type="range" min="0" max="1" step="0.001" value="0.5"></label>
-    <div class="hint">미리보기를 클릭하면 그 지점에 초점이 맞습니다.</div>
-    <label><span class="kv">최대 블러 / 강도 (px) <b id="apertureV">16</b></span><input id="aperture" type="range" min="0" max="48" step="1" value="16"></label>
-    <label><span class="kv">초점 범위 <b id="bandV">0.04</b></span><input id="band" type="range" min="0" max="0.4" step="0.005" value="0.04"></label>
-    <label><span class="kv">앞쪽 블러 비율 <b id="nearV">1.00</b></span><input id="near" type="range" min="0" max="1.5" step="0.01" value="1"></label>
+    <label><span class="kv">초점 · Blur Focal Distance <b id="focusV">0.50</b></span><input id="focus" type="range" min="0" max="1" step="0.001" value="0.5"></label>
+    <div class="hint">미리보기를 클릭하면 그 지점에 초점이 맞고, 그 위치가 AE FOCUS 널 위치가 됩니다.</div>
+    <label><span class="kv">블러 · Blur Radius (px, 가로 1920 기준) <b id="apertureV">16</b></span><input id="aperture" type="range" min="0" max="48" step="1" value="16"></label>
+    <div class="hint" id="radiusInfo"></div>
+    <details>
+      <summary>스튜디오 전용 (AE CLB에 없음)</summary>
+      <label><span class="kv">초점 범위 <b id="bandV">0.00</b></span><input id="band" type="range" min="0" max="0.4" step="0.005" value="0"></label>
+      <label><span class="kv">앞쪽 블러 비율 <b id="nearV">1.00</b></span><input id="near" type="range" min="0" max="1.5" step="0.01" value="1"></label>
+      <div class="hint" id="studioOnlyInfo">0.00 / 1.00이면 AE와 같은 결과입니다.</div>
+    </details>
+  </fieldset>
+
+  <fieldset>
+    <legend>AE로 옮기기</legend>
+    <div class="btns"><button id="copyAE" class="primary">AE 값 복사</button></div>
+    <a class="dl" id="jsxLink" href="ZDepth_Studio.jsx" download>AE 스크립트 받기 (ZDepth_Studio.jsx)</a>
+    <pre class="ae" id="aeInfo"></pre>
+    <div class="hint">AE: 원본 레이어 + 뎁스 시퀀스 레이어 선택 → File › Scripts › Run Script File… → ZDepth_Studio.jsx → 창에 복사한 값을 붙여넣기 → Camera Lens Blur가 같은 값으로 걸리고 FOCUS 널이 생깁니다. 널을 옮기면 초점이 따라갑니다.</div>
   </fieldset>
 
   <fieldset id="videoBox" hidden>
@@ -146,6 +185,7 @@ progress{width:200px;accent-color:var(--accent)}
     <canvas id="view" width="960" height="540"></canvas>
     <div class="drop" id="drop">이미지나 영상을 여기에 놓으세요<br><span class="hint">처리는 전부 이 브라우저 안에서 이뤄지고, 파일은 어디로도 올라가지 않습니다.</span></div>
     <div class="badge" id="badge" hidden></div>
+    <span class="tag" id="tagL" hidden>원본</span><span class="tag" id="tagR" hidden>효과</span>
   </div>
   <div class="transport" id="transport" hidden>
     <div class="bar" id="bar" role="slider" aria-label="재생 위치" tabindex="0"><div class="sel" id="sel"></div><div class="head" id="head"></div></div>
@@ -210,33 +250,30 @@ precision highp float;
 varying vec2 uv;
 uniform sampler2D uColor, uDepth;
 uniform vec2 uPx;          // 1/size
-uniform float uFocus, uMax, uBand, uNear, uInvert;
-uniform int uLook;
+uniform float uFocus, uMax, uBand, uNear, uInvert, uSplit;
+uniform int uLook, uView;
 float near01(vec2 t){ float d = texture2D(uDepth, t).r; return uInvert > 0.5 ? 1.0 - d : d; }
-// circle of confusion in px: 0 inside the focus band, grows to uMax
+// circle of confusion (radius px) — same curve as AE Camera Lens Blur (measured, AE 26.3):
+// radius = Blur Radius * |depth - focus| / max(focus, 1 - focus)  → the far end (0 or 1) always gets the full radius.
+// uBand / uNear are studio-only extras; 0 / 1 reproduce CLB exactly.
 float coc(float d){
   float diff = d - uFocus;                 // >0 : nearer than focus
-  float a = max(abs(diff) - uBand, 0.0) / max(1.0 - uBand, 1e-3);
+  float span = max(max(uFocus, 1.0 - uFocus) - uBand, 1e-3);
+  float a = max(abs(diff) - uBand, 0.0) / span;
   float s = diff > 0.0 ? uNear : 1.0;
-  return clamp(a * 2.0, 0.0, 1.0) * uMax * s;
+  return clamp(a, 0.0, 1.0) * uMax * s;
 }
-void main(){
-  vec3 c0 = texture2D(uColor, uv).rgb;
-  float d0 = near01(uv);
-  if (uLook == 3) { gl_FragColor = vec4(vec3(d0), 1.); return; }
-  if (uLook == 4 || uMax < 0.5) { gl_FragColor = vec4(c0, 1.); return; }
+vec3 effectColor(vec3 c0, float d0){
+  if (uMax < 0.5) return c0;
   if (uLook == 2) { // fog: far = hazier
     float f = clamp((uFocus - d0) / max(uFocus, 1e-3), 0.0, 1.0);
     vec3 haze = vec3(0.78, 0.84, 0.92);
-    gl_FragColor = vec4(mix(c0, haze, f * clamp(uMax/48.0,0.,1.) * 1.4), 1.); return;
+    return mix(c0, haze, f * clamp(uMax/48.0,0.,1.) * 1.4);
   }
   if (uLook == 1) { // chromatic misregistration grows with distance from focal plane
     float o = coc(d0);
     vec2 off = vec2(o * 0.6, o * 0.25) * uPx;
-    float r = texture2D(uColor, uv + off).r;
-    float g = c0.g;
-    float b = texture2D(uColor, uv - off).b;
-    gl_FragColor = vec4(r, g, b, 1.); return;
+    return vec3(texture2D(uColor, uv + off).r, c0.g, texture2D(uColor, uv - off).b);
   }
   // lens blur: scatter-as-gather spiral (after D. Gustafsson's single-pass bokeh)
   float far0 = 1.0 - d0;
@@ -258,7 +295,15 @@ void main(){
     radius += scale / radius;
     ang += 2.39996323;
   }
-  gl_FragColor = vec4(col / tot, 1.);
+  return col / tot;
+}
+void main(){
+  vec3 c0 = texture2D(uColor, uv).rgb;
+  float d0 = near01(uv);
+  if (uSplit >= 0.0 && abs(uv.x - uSplit) < uPx.x) { gl_FragColor = vec4(1.); return; }   // divider
+  if (uView == 0 || (uSplit >= 0.0 && uv.x < uSplit)) { gl_FragColor = vec4(c0, 1.); return; }
+  if (uView == 1) { gl_FragColor = vec4(vec3(d0), 1.); return; }
+  gl_FragColor = vec4(effectColor(c0, d0), 1.);
 }`;
 function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
 const prog = gl.createProgram();
@@ -277,8 +322,11 @@ gl.uniform1i(U('uColor'), 0); gl.uniform1i(U('uDepth'), 1);
 function uploadColor() { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texColor); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frameCanvas); }
 function uploadDepth() { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texDepth); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, depthCanvas); }
 
-const LOOKS = { blur: 0, chroma: 1, fog: 2, depth: 3, src: 4 };
-function render() {
+const LOOKS = { blur: 0, chroma: 1, fog: 2 };
+const VIEW_NAMES = ['원본', '뎁스맵', '효과'];
+// fxOnly: effect image without split/view (for fx PNG export)
+function render(fxOnly) {
+  fxOnly = fxOnly === true;
   if (!state.kind) return;
   gl.viewport(0, 0, view.width, view.height);
   gl.uniform2f(U('uPx'), 1 / view.width, 1 / view.height);
@@ -289,10 +337,15 @@ function render() {
   gl.uniform1f(U('uInvert'), $('invert').checked ? 1 : 0);
   const hasDepth = !!(state.depth || state.depthImg);
   const live = hasDepth && depthValid() && !state.playing;
-  gl.uniform1i(U('uLook'), live ? LOOKS[$('look').value] : 4);
+  gl.uniform1i(U('uLook'), LOOKS[$('look').value] || 0);
+  const v = fxOnly ? 2 : live ? state.view : 0;
+  gl.uniform1i(U('uView'), v);
+  gl.uniform1f(U('uSplit'), !fxOnly && live && v !== 0 && state.split >= 0 ? state.split : -1);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  updateTags(!fxOnly && live && v !== 0 && state.split >= 0);
+  if (!fxOnly) updateAEInfo();
   const b = $('badge');
-  if (state.kind === 'video' && !live && $('look').value !== 'src') {
+  if (state.kind === 'video' && !live && state.view !== 0) {
     b.hidden = false;
     b.textContent = state.playing ? '재생 중 · 원본 표시 (멈추면 효과 적용)' : '이 프레임은 아직 깊이가 없습니다 · "현재 프레임 깊이 추정"을 누르세요';
   } else b.hidden = true;
@@ -303,12 +356,14 @@ function depthValid() {
   const fps = +$('fps').value || 24;
   return state.depthT != null && Math.abs(state.depthT - state.t) < 0.5 / fps;
 }
-let raf = 0; const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); };
+let raf = 0; const schedule = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => render()); };
 
 /* ---------------- sources ---------------- */
 function fitSize(w, h, max) { const s = Math.min(1, max / Math.max(w, h)); return [Math.round(w * s), Math.round(h * s)]; }
 function prepCanvases(w, h) {
+  state.sw = w; state.sh = h;   // original source size
   [state.w, state.h] = fitSize(w, h, MAX_PREVIEW);
+  state.focusPt = null;
   frameCanvas.width = view.width = state.w; frameCanvas.height = view.height = state.h;
 }
 async function loadSource(file) {
@@ -338,7 +393,8 @@ async function loadSource(file) {
   $('drop').hidden = true;
   $('analyze').disabled = false; $('runAll').disabled = state.kind !== 'video';
   $('saveFx').disabled = false;
-  setStatus(`${file.name} · ${state.w}×${state.h}${state.kind === 'video' ? ` · ${vid.duration.toFixed(2)}s` : ''}`);
+  setStatus(`${file.name} · ${state.sw}×${state.sh}${state.kind === 'video' ? ` · ${vid.duration.toFixed(2)}s` : ''}`);
+  $('dOutW').value = state.sw; $('dOutH').value = state.sh; updateDepthOut();
   if ($('depthMode').value === 'file' && state.depthImg) await loadUserDepthFrame();
   schedule();
 }
@@ -451,11 +507,35 @@ function download(blob, name) { const a = document.createElement('a'); a.href = 
 
 // depth exported at source preview res, white = near (respecting invert)
 const exportCanvas = document.createElement('canvas');
+function depthOutSize() {
+  const m = $('depthOut').value;
+  if (m === 'preview') return [state.w, state.h];
+  if (m === 'custom') {
+    const w = Math.round(+$('dOutW').value), h = Math.round(+$('dOutH').value);
+    if (w >= 16 && h >= 16) return [Math.min(w, 16384), Math.min(h, 16384)];
+  }
+  return [state.sw || state.w, state.sh || state.h];
+}
+function updateDepthOut(from) {
+  const custom = $('depthOut').value === 'custom';
+  $('depthOutCustom').hidden = $('dOutLockRow').hidden = !custom;
+  if (custom && state.sw && $('dOutLock').checked) {
+    const r = state.sh / state.sw;
+    if (from === 'h') $('dOutW').value = Math.round(+$('dOutH').value / r);
+    else $('dOutH').value = Math.round(+$('dOutW').value * r);
+  }
+  if (custom && !$('dOutW').value && state.sw) { $('dOutW').value = state.sw; $('dOutH').value = state.sh; }
+  const [w, h] = depthOutSize();
+  $('depthOutInfo').textContent = state.sw
+    ? `뎁스 PNG ${w}×${h} · 원본 ${state.sw}×${state.sh}` + (w === state.sw && h === state.sh ? ' (같은 크기: AE에서 그대로 겹침)'
+      : Math.abs(w / h - state.sw / state.sh) < 0.002 ? ' (비율 같음: AE에서 늘려 맞춤)' : ' · 비율이 달라 AE에서 늘어납니다') : '';
+}
 function depthForExport() {
-  exportCanvas.width = state.w; exportCanvas.height = state.h;
-  const x = exportCanvas.getContext('2d'); x.imageSmoothingQuality = 'high';
+  const [ow, oh] = depthOutSize();
+  exportCanvas.width = ow; exportCanvas.height = oh;
+  const x = exportCanvas.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
   x.filter = $('invert').checked ? 'invert(1)' : 'none';
-  x.drawImage(depthCanvas, 0, 0, state.w, state.h); x.filter = 'none';
+  x.drawImage(depthCanvas, 0, 0, ow, oh); x.filter = 'none';
   return exportCanvas;
 }
 
@@ -554,7 +634,7 @@ async function runAll() {
       await seek(frame / fps + 0.5 / fps);
       uploadColor();
       if (needDepth) { if ($('depthMode').value === 'ai') await estimateCurrent(true); else await loadUserDepthFrame(); }
-      render();
+      render(true);
       const num = String(frame).padStart(5, '0');
       if (wantS) zip.add(`src/src_${num}.png`, await canvasPNG(frameCanvas));
       if (wantD) zip.add(`depth/depth_${num}.png`, await canvasPNG(depthForExport()));
@@ -576,6 +656,82 @@ for (const id of ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm']) {
   el.addEventListener('input', upd); upd();
 }
 for (const id of ['look', 'invert']) $(id).addEventListener('change', schedule);
+// slider moved by hand → the clicked point no longer defines focus
+$('focus').addEventListener('input', e => { if (e.isTrusted) state.focusPt = null; });
+
+/* ---------------- view: 원본 / 뎁스맵 / 효과 + 좌우 비교 ---------------- */
+state.view = 2; state.split = -1;
+const VBTN = [...$('views').children];
+function setView(n) { state.view = n; VBTN.forEach(b => b.classList.toggle('on', +b.dataset.v === n)); schedule(); }
+VBTN.forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
+$('split').addEventListener('click', () => {
+  state.split = state.split >= 0 ? -1 : 0.5;
+  $('split').classList.toggle('on', state.split >= 0);
+  if (state.split >= 0 && state.view === 0) setView(2); else schedule();
+});
+function updateTags(show) {
+  $('tagL').hidden = $('tagR').hidden = !show;
+  if (!show) return;
+  const r = view.getBoundingClientRect();
+  $('tagR').textContent = VIEW_NAMES[state.view];
+  $('tagL').style.left = (r.left + 8) + 'px'; $('tagL').style.top = (r.top + 8) + 'px';
+  $('tagR').style.left = (r.right - $('tagR').offsetWidth - 8) + 'px'; $('tagR').style.top = (r.top + 8) + 'px';
+}
+window.addEventListener('resize', schedule);
+let splitDrag = false, splitDragged = false;
+const nearSplit = e => { const r = view.getBoundingClientRect(); return state.split >= 0 && Math.abs(e.clientX - (r.left + state.split * r.width)) < 12; };
+view.addEventListener('pointermove', e => { view.style.cursor = splitDrag || nearSplit(e) ? 'ew-resize' : ''; });
+view.addEventListener('pointerdown', e => { if (nearSplit(e)) { splitDrag = true; splitDragged = false; view.setPointerCapture(e.pointerId); } });
+view.addEventListener('pointermove', e => {
+  if (!splitDrag) return;
+  const r = view.getBoundingClientRect();
+  state.split = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); splitDragged = true; schedule();
+});
+view.addEventListener('pointerup', () => { if (splitDrag) { splitDrag = false; splitDragged = true; } });
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if ((tag === 'input' && e.target.type !== 'checkbox' && e.target.type !== 'range') || tag === 'select' || tag === 'textarea') return;
+  const i = ['1', '2', '3'].indexOf(e.key); if (i >= 0) setView(i);
+});
+
+/* ---------------- depth PNG size ---------------- */
+$('depthOut').addEventListener('change', () => updateDepthOut());
+$('dOutW').addEventListener('input', () => updateDepthOut('w'));
+$('dOutH').addEventListener('input', () => updateDepthOut('h'));
+$('dOutLock').addEventListener('change', () => updateDepthOut());
+
+/* ---------------- AE로 옮기기 (ZDepth_Studio.jsx가 읽는 형식) ---------------- */
+function aeSettings() {
+  return {
+    zdepth: 'clb', version: 1,
+    focalDistance: +(+$('focus').value).toFixed(4),
+    blurRadius1920: +$('aperture').value,
+    focusPoint: state.focusPt ? state.focusPt.map(v => +v.toFixed(4)) : null,
+    irisRoundness: 100, highlightGain: 0, linear: false, repeatEdge: true,
+    studioOnly: { focusBand: +$('band').value, nearRatio: +$('near').value },
+    source: { width: state.sw || 0, height: state.sh || 0 },
+    depthPNG: state.sw ? depthOutSize() : null,
+  };
+}
+function updateAEInfo() {
+  const S = aeSettings(), W = S.source.width || 1920;
+  $('radiusInfo').textContent = `AE Blur Radius = ${S.blurRadius1920} × ${W} ÷ 1920 = ${(S.blurRadius1920 * W / 1920).toFixed(1)} (컴프 가로 ${W}px 기준)`;
+  const extra = S.studioOnly.focusBand !== 0 || S.studioOnly.nearRatio !== 1;
+  $('studioOnlyInfo').textContent = extra ? '지금 값은 AE로 옮겨지지 않습니다 → AE 결과와 달라집니다. 0.00 / 1.00이면 같음.' : '0.00 / 1.00이면 AE와 같은 결과입니다.';
+  $('studioOnlyInfo').className = extra ? 'hint warn' : 'hint';
+  $('aeInfo').textContent = [
+    `Camera Lens Blur`,
+    `  Blur Radius          ${(S.blurRadius1920 * W / 1920).toFixed(1)}  (컴프 가로 ${W})`,
+    `  Blur Focal Distance  ${S.focalDistance.toFixed(3)}` + (S.focusPoint ? `  ← FOCUS 널 (${Math.round(S.focusPoint[0] * W)}, ${Math.round(S.focusPoint[1] * (S.source.height || 1080))})` : '  (FOCUS 널 Follow Depth 꺼짐, 클릭하면 위치로 지정)'),
+    `  Iris Roundness 100 · Highlight Gain 0 · Repeat Edge ON · Linear OFF`,
+    `  Blur Map: depth 레이어 · Luminance · Stretch Map to Fit`,
+  ].join('\n');
+}
+$('copyAE').addEventListener('click', () => {
+  navigator.clipboard.writeText(JSON.stringify(aeSettings())).then(() => {
+    $('copyAE').textContent = '복사됨'; setTimeout(() => { $('copyAE').textContent = 'AE 값 복사'; }, 1200);
+  }, () => setStatus('클립보드에 쓰지 못했습니다. 브라우저 권한을 확인하세요.', 'warn'));
+});
 $('srcFile').addEventListener('change', e => loadSource(e.target.files[0]).catch(err => setStatus(err.message, 'warn')));
 $('depthMode').addEventListener('change', () => { const f = $('depthMode').value === 'file'; $('aiOpts').hidden = f; $('fileOpts').hidden = !f; $('analyze').textContent = f ? '뎁스맵 적용' : '현재 프레임 깊이 추정'; });
 $('depthFile').addEventListener('change', async e => {
@@ -627,15 +783,16 @@ document.addEventListener('keydown', e => {
   else if (k === 'o') setOut();
 });
 view.addEventListener('click', e => {
-  if (!state.depth) return;
+  if (!state.depth || splitDragged) { splitDragged = false; return; }
   const r = view.getBoundingClientRect();
+  state.focusPt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
   const x = Math.floor((e.clientX - r.left) / r.width * state.dw), y = Math.floor((e.clientY - r.top) / r.height * state.dh);
   let v = state.depth[Math.min(state.dh - 1, Math.max(0, y)) * state.dw + Math.min(state.dw - 1, Math.max(0, x))];
   if ($('invert').checked) v = 1 - v;
   $('focus').value = v; $('focus').dispatchEvent(new Event('input'));
 });
 $('saveDepth').addEventListener('click', async () => download(new Blob([await canvasPNG(depthForExport())], { type: 'image/png' }), 'depth.png'));
-$('saveFx').addEventListener('click', async () => { render(); download(new Blob([await canvasPNG(view)], { type: 'image/png' }), 'fx.png'); });
+$('saveFx').addEventListener('click', async () => { render(true); const png = await canvasPNG(view); render(); download(new Blob([png], { type: 'image/png' }), 'fx.png'); });
 const stage = $('stage');
 stage.addEventListener('dragover', e => e.preventDefault());
 stage.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadSource(f).catch(err => setStatus(err.message, 'warn')); });
