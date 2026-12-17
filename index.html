@@ -16,10 +16,19 @@
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.5 var(--sans)}
 .app{display:grid;grid-template-columns:300px 1fr;height:100%}
-aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;overflow-x:hidden;padding:14px;display:flex;flex-direction:column;gap:14px}
 h1{font-size:15px;margin:0;letter-spacing:.02em}
 h1 small{display:block;color:var(--muted);font-weight:400;font-size:11px}
-fieldset{border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;display:flex;flex-direction:column;gap:8px}
+fieldset{border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+fieldset>*,label>*{min-width:0;max-width:100%}
+input[type=file]{width:100%;font-size:11px}
+.toprow{display:flex;align-items:flex-start;gap:8px}.toprow h1{flex:1}
+.undo{display:flex;gap:4px}.undo button{padding:3px 7px;font-size:12px}
+.cuts{display:flex;flex-direction:column;gap:3px;max-height:220px;overflow-y:auto}
+.cut{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px;font:11px var(--mono)}
+.cut button.go{text-align:left;padding:3px 6px;font:inherit}.cut button.go.cur{border-color:var(--accent);color:var(--accent)}
+.cut button.x{padding:1px 6px;color:var(--muted)}
+.cutmk{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--warn);opacity:.85;pointer-events:none}
 legend{color:var(--muted);font-size:11px;padding:0 4px;text-transform:uppercase;letter-spacing:.08em}
 label{display:flex;flex-direction:column;gap:3px;font-size:12px}
 label.row{flex-direction:row;align-items:center;gap:6px}
@@ -62,7 +71,7 @@ progress{width:200px;accent-color:var(--accent)}
 details{border-top:1px dashed var(--line);padding-top:6px}
 summary{cursor:pointer;color:var(--muted);font-size:11px}
 details[open]>summary{margin-bottom:6px}
-pre.ae{white-space:pre-wrap;font:10.5px/1.5 var(--mono);color:var(--muted);background:#111318;border:1px solid var(--line);border-radius:4px;padding:7px;margin:0}
+pre.ae{white-space:pre-wrap;overflow-wrap:anywhere;font:10.5px/1.5 var(--mono);color:var(--muted);background:#111318;border:1px solid var(--line);border-radius:4px;padding:7px;margin:0}
 a.dl{color:var(--accent);font-size:12px}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
 </style>
@@ -70,7 +79,10 @@ a.dl{color:var(--accent);font-size:12px}
 <body>
 <div class="app">
 <aside>
-  <h1>Z-Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
+  <div class="toprow">
+    <h1>Z-Depth Studio<small>2D 영상 · 그래픽 → Z-Depth → 포커스 블러</small></h1>
+    <div class="undo"><button id="undoB" title="되돌리기 (⌘Z / Ctrl+Z)" aria-label="되돌리기" disabled>↶</button><button id="redoB" title="다시 실행 (⇧⌘Z / Ctrl+Y)" aria-label="다시 실행" disabled>↷</button></div>
+  </div>
 
   <fieldset>
     <legend>1 · 소스</legend>
@@ -173,6 +185,16 @@ a.dl{color:var(--accent);font-size:12px}
     </div>
     <div class="hint" id="rangeInfo"></div>
     <div class="hint">아래 재생바에서 I / O 키나 [ 시작 · 끝 ] 버튼으로도 지정할 수 있습니다.</div>
+    <details id="cutBox" open>
+      <summary>컷 (씬) 나누기</summary>
+      <div class="btns"><button id="detectCuts" title="영상 전체를 훑어 화면이 갑자기 바뀌는 프레임을 찾습니다">컷 자동 감지</button><button id="addCut" title="현재 프레임에서 새 컷이 시작 (K)">여기서 컷 나누기</button></div>
+      <label><span class="kv">감지 감도 <b id="cutSensV">5</b></span><input id="cutSens" type="range" min="1" max="10" step="1" value="5"></label>
+      <div class="hint">감도를 바꾸면 다시 훑지 않고 바로 다시 나눕니다 (손으로 고친 컷은 덮어씀). 디졸브·페이드는 잘 못 잡으니 '여기서 컷 나누기'(K)로 보충하고, 번쩍임(플래시)이 컷으로 잡히면 ×로 지우세요.</div>
+      <div class="cuts" id="cutList"></div>
+      <div class="hint" id="cutInfo"></div>
+      <div class="btns"><button id="runCuts" class="primary" disabled>체크한 컷 모두 → ZIP</button></div>
+      <div class="hint">컷마다 범위 안정화·픽셀 평활을 새로 시작합니다. 파일 번호 = 원본 프레임 번호라 depth/ 폴더 하나가 끊김 없는 전체 시퀀스가 되고, cuts.json에 컷 구간이 들어갑니다.</div>
+    </details>
     <label><span class="kv">범위 안정화 (스케일 깜빡임) <b id="rangeSmV">0.90</b></span><input id="rangeSm" type="range" min="0" max="0.98" step="0.01" value="0.9"></label>
     <label><span class="kv">픽셀 시간 평활 (잔상 주의) <b id="pixSmV">0.30</b></span><input id="pixSm" type="range" min="0" max="0.9" step="0.01" value="0.3"></label>
     <label class="row"><input id="outSrc" type="checkbox"> 원본 PNG 시퀀스 (같은 번호)</label>
@@ -242,6 +264,7 @@ const state = {
   lo: null, hi: null, prev: null,
   cancel: false, busy: false,
   t: 0, depthT: null, playing: false,
+  cuts: [], cutOff: [], cutDiffs: null,   // cuts: 새 컷이 시작하는 프레임(>0), cutOff: 추출에서 뺀 컷의 시작 프레임
 };
 
 const frameCanvas = document.createElement('canvas');
@@ -380,6 +403,7 @@ async function loadSource(file) {
   if (!file) return;
   const url = URL.createObjectURL(file);
   state.depth = null; state.prev = null; state.lo = state.hi = null; state.depthT = null;
+  state.cuts = []; state.cutOff = []; state.cutDiffs = null;
   if (state.playing) pause();
   if (file.type.startsWith('video')) {
     state.kind = 'video';
@@ -406,6 +430,7 @@ async function loadSource(file) {
   setStatus(`${file.name} · ${state.sw}×${state.sh}${state.kind === 'video' ? ` · ${vid.duration.toFixed(2)}s` : ''}`);
   $('dOutW').value = state.sw; $('dOutH').value = state.sh; updateDepthOut();
   if ($('depthMode').value === 'file' && state.depthImg) await loadUserDepthFrame();
+  renderCuts(); resetHistory();
   schedule();
 }
 function waitSeek(v, t) {
@@ -593,6 +618,7 @@ function updateTransport() {
   $('fr').textContent = `F ${f} / ${totalFrames() - 1}`;
   $('bPlay').textContent = state.playing ? '❚❚' : '▶︎';
   $('bPlay').setAttribute('aria-label', state.playing ? '정지' : '재생');
+  for (const b of $('cutList').querySelectorAll('button.go')) b.classList.toggle('cur', f >= +b.dataset.f0 && f < +b.dataset.f1);
 }
 // seek + redraw, collapsing rapid requests (scrubbing) into the latest one
 let seekBusy = false, seekNext = null, autoTimer = 0;
@@ -632,47 +658,205 @@ function pause() {
   state.playing = false; vid.pause();
   goToFrame(Math.floor(vid.currentTime * fpsNow()));   // snap to a frame centre
 }
-function setIn() { $('tIn').value = (curFrame() / fpsNow()).toFixed(3); updateRangeInfo(); }
-function setOut() { $('tOut').value = ((curFrame() + 1) / fpsNow()).toFixed(3); updateRangeInfo(); }
-function setAllRange() { $('tIn').value = 0; $('tOut').value = (vid.duration || 0).toFixed(3); updateRangeInfo(); }
-async function runAll() {
+function setIn() { $('tIn').value = (curFrame() / fpsNow()).toFixed(3); updateRangeInfo(); commit(); }
+function setOut() { $('tOut').value = ((curFrame() + 1) / fpsNow()).toFixed(3); updateRangeInfo(); commit(); }
+function setAllRange() { $('tIn').value = 0; $('tOut').value = (vid.duration || 0).toFixed(3); updateRangeInfo(); commit(); }
+function runAll() {
   const r = frameRange();
   if (!r.ok) { setStatus('구간을 확인하세요: 끝이 시작보다 뒤여야 합니다.', 'warn'); return; }
-  const fps = r.fps, n = r.n, f0 = r.f0;
+  return runRanges([{ f0: r.f0, f1: r.f1 }]);
+}
+function runCuts() {
+  const segs = cutSegments().filter(c => c.on);
+  if (!segs.length) { setStatus('추출할 컷을 하나 이상 체크하세요.', 'warn'); return; }
+  return runRanges(segs.map(c => ({ f0: c.f0, f1: c.f1, cut: c.i + 1 })), true);
+}
+// ranges: [{f0, f1(제외)}] — 구간(컷)마다, 그리고 구간 안의 컷 경계마다 평활을 새로 시작
+async function runRanges(ranges, asCuts) {
+  const fps = fpsNow(), n = ranges.reduce((s, r) => s + r.f1 - r.f0, 0);
   const wantS = $('outSrc').checked, wantD = $('outDepth').checked, wantF = $('outFx').checked;
   if (!wantS && !wantD && !wantF) { setStatus('내보낼 항목을 하나 이상 고르세요.', 'warn'); return; }
   const needDepth = wantD || wantF;
   if (state.playing) pause();
-  state.cancel = false; state.busy = true; state.lo = state.hi = state.prev = null;
-  $('runAll').disabled = $('bExport').disabled = true; $('cancel').disabled = false; $('analyze').disabled = true;
-  const zip = new Zip(); const t0 = performance.now();
+  state.cancel = false; state.busy = true;
+  setBusyUI(true);
+  const zip = new Zip(); const t0 = performance.now(); let done = 0;
+  const cutSet = new Set(state.cuts);
   try {
-    for (let i = 0; i < n && !state.cancel; i++) {
-      const frame = f0 + i;
-      await seek(frame / fps + 0.5 / fps);
-      uploadColor();
-      if (needDepth) { if ($('depthMode').value === 'ai') await estimateCurrent(true); else await loadUserDepthFrame(); }
-      render(true);
-      const num = String(frame).padStart(5, '0');
-      if (wantS) zip.add(`src/src_${num}.png`, await canvasPNG(frameCanvas));
-      if (wantD) zip.add(`depth/depth_${num}.png`, await canvasPNG(depthForExport()));
-      if (wantF) zip.add(`fx/fx_${num}.png`, await canvasPNG(view));
-      const el = (performance.now() - t0) / 1000, eta = el / (i + 1) * (n - i - 1);
-      setStatus(`프레임 ${i + 1}/${n} · ${el.toFixed(0)}s 경과 · 남은 시간 약 ${eta.toFixed(0)}s`); setProg((i + 1) / n);
+    for (const rg of ranges) {
+      state.lo = state.hi = state.prev = null;
+      for (let frame = rg.f0; frame < rg.f1 && !state.cancel; frame++) {
+        if (cutSet.has(frame)) state.lo = state.hi = state.prev = null;
+        await seek(frame / fps + 0.5 / fps);
+        uploadColor();
+        if (needDepth) { if ($('depthMode').value === 'ai') await estimateCurrent(true); else await loadUserDepthFrame(); }
+        render(true);
+        const num = String(frame).padStart(5, '0');
+        if (wantS) zip.add(`src/src_${num}.png`, await canvasPNG(frameCanvas));
+        if (wantD) zip.add(`depth/depth_${num}.png`, await canvasPNG(depthForExport()));
+        if (wantF) zip.add(`fx/fx_${num}.png`, await canvasPNG(view));
+        done++;
+        const el = (performance.now() - t0) / 1000, eta = el / done * (n - done);
+        setStatus(`${rg.cut ? `컷 ${rg.cut} · ` : ''}프레임 ${done}/${n} · ${el.toFixed(0)}s 경과 · 남은 시간 약 ${eta.toFixed(0)}s`); setProg(done / n);
+      }
     }
-    if (zip.count) { download(zip.blob(), `depth_${fps}fps_f${String(f0).padStart(5, '0')}-${String(f0 + n - 1).padStart(5, '0')}.zip`); setStatus(`완료 · ${zip.count}개 파일을 ZIP으로 저장했습니다${state.cancel ? ' (중간에 멈춤)' : ''}.`); }
+    const first = ranges[0].f0, last = ranges[ranges.length - 1].f1 - 1;
+    if (asCuts) zip.add('cuts.json', new TextEncoder().encode(JSON.stringify({ fps, frames: totalFrames(), cuts: ranges.map(r => ({ cut: r.cut, f0: r.f0, f1: r.f1 - 1 })) }, null, 1)));
+    if (zip.count) {
+      const tag = asCuts ? `_cuts${ranges.length}` : '';
+      download(zip.blob(), `depth_${fps}fps${tag}_f${String(first).padStart(5, '0')}-${String(last).padStart(5, '0')}.zip`);
+      setStatus(`완료 · ${zip.count}개 파일을 ZIP으로 저장했습니다${state.cancel ? ' (중간에 멈춤)' : ''}.`);
+    }
   } catch (e) { console.error(e); setStatus('처리 실패: ' + e.message, 'warn'); }
-  state.busy = false; setProg(null);
-  $('runAll').disabled = $('bExport').disabled = false; $('cancel').disabled = true; $('analyze').disabled = false;
+  state.busy = false; setProg(null); setBusyUI(false);
   render();
 }
+function setBusyUI(on) {
+  for (const id of ['runAll', 'bExport', 'analyze', 'detectCuts', 'addCut']) $(id).disabled = on;
+  $('runCuts').disabled = on || !state.cuts.length;
+  $('cancel').disabled = !on;
+}
+
+/* ---------------- 컷 (씬) ---------------- */
+// 컷 목록: 0과 state.cuts를 시작으로 하는 구간들
+function cutSegments() {
+  const T = totalFrames();
+  const starts = [0, ...state.cuts.filter(f => f > 0 && f < T)];
+  return starts.map((f0, i) => ({ i, f0, f1: i + 1 < starts.length ? starts[i + 1] : T, on: !state.cutOff.includes(f0) }));
+}
+function renderCuts() {
+  const list = $('cutList'), fps = fpsNow();
+  list.textContent = '';
+  for (const m of [...$('bar').querySelectorAll('.cutmk')]) m.remove();
+  const segs = state.kind === 'video' ? cutSegments() : [];
+  const dur = vid.duration || 1;
+  if (segs.length > 1) for (const c of segs) {
+    const row = document.createElement('div'); row.className = 'cut';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = c.on; cb.title = '체크한 컷만 추출';
+    cb.addEventListener('change', () => { state.cutOff = state.cutOff.filter(f => f !== c.f0); if (!cb.checked) state.cutOff.push(c.f0); renderCuts(); commit(); });
+    const go = document.createElement('button'); go.className = 'go'; go.dataset.f0 = c.f0; go.dataset.f1 = c.f1;
+    go.textContent = `컷 ${c.i + 1} · F ${c.f0}–${c.f1 - 1} · ${((c.f1 - c.f0) / fps).toFixed(2)}s`;
+    go.title = '이 컷을 구간으로 지정하고 첫 프레임으로 이동';
+    go.addEventListener('click', () => { $('tIn').value = (c.f0 / fps).toFixed(3); $('tOut').value = (c.f1 / fps).toFixed(3); updateRangeInfo(); commit(); goToFrame(c.f0); });
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '×';
+    if (c.i === 0) x.style.visibility = 'hidden';
+    x.title = '이 컷 경계를 지움 (앞 컷과 합침)'; x.setAttribute('aria-label', `컷 ${c.i + 1} 경계 지우기`);
+    x.addEventListener('click', () => { state.cuts = state.cuts.filter(f => f !== c.f0); state.cutOff = state.cutOff.filter(f => f !== c.f0); renderCuts(); commit(); });
+    row.append(cb, go, x); list.append(row);
+    if (c.f0 > 0) { const mk = document.createElement('div'); mk.className = 'cutmk'; mk.style.left = (c.f0 / fps / dur * 100) + '%'; $('bar').append(mk); }
+  }
+  const on = segs.filter(c => c.on).length;
+  $('cutInfo').textContent = segs.length > 1 ? `${segs.length}개 컷 · 추출 ${on}개 · 재생바의 주황 선 = 컷 경계` : (state.cutDiffs ? '이 감도에서는 컷이 없습니다. 감도를 올려 보세요.' : '');
+  $('runCuts').disabled = state.busy || segs.length < 2 || !on;
+  updateTransport();
+}
+// 프레임마다 이전 프레임과의 차이(축소 RGB 평균 절대 차, 0~1)
+const cutCanvas = document.createElement('canvas'); cutCanvas.width = 64; cutCanvas.height = 36;
+const cutCtx = cutCanvas.getContext('2d', { willReadFrequently: true });
+async function detectCuts() {
+  if (state.kind !== 'video' || state.busy) return;
+  if (state.playing) pause();
+  state.busy = true; state.cancel = false; setBusyUI(true);
+  const fps = fpsNow(), T = totalFrames(), back = state.t, t0 = performance.now();
+  const diffs = new Float32Array(T); let prev = null;
+  try {
+    for (let f = 0; f < T && !state.cancel; f++) {
+      await waitSeek(vid, (f + 0.5) / fps);
+      cutCtx.drawImage(vid, 0, 0, 64, 36);
+      const px = cutCtx.getImageData(0, 0, 64, 36).data;
+      if (prev) { let d = 0; for (let i = 0; i < px.length; i += 4) d += Math.abs(px[i] - prev[i]) + Math.abs(px[i + 1] - prev[i + 1]) + Math.abs(px[i + 2] - prev[i + 2]); diffs[f] = d / (64 * 36 * 3 * 255); }
+      prev = px;
+      if (f % 6 === 0) { const el = (performance.now() - t0) / 1000; setStatus(`컷 감지 중 · 프레임 ${f + 1}/${T} · 남은 시간 약 ${(el / (f + 1) * (T - f - 1)).toFixed(0)}s`); setProg((f + 1) / T); }
+    }
+    if (!state.cancel) { state.cutDiffs = diffs; applyCutSensitivity(); }
+    setStatus(state.cancel ? '컷 감지를 멈췄습니다.' : `컷 감지 완료 · ${cutSegments().length}개 컷 · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+  } catch (e) { console.error(e); setStatus('컷 감지 실패: ' + e.message, 'warn'); }
+  await seek(back); uploadColor();
+  state.busy = false; setProg(null); setBusyUI(false); renderCuts(); render();
+  if (!state.cancel) commit();
+}
+// 감도 1~10 → 차이 문턱값. 빠른 움직임은 주변 프레임도 차이가 커서 '주변 평균의 3배 이상 튀는 프레임'만 컷으로 본다
+function cutsFromDiffs(diffs, sens) {
+  const thr = 0.22 - sens * 0.02, MIN = 4, out = [];
+  for (let f = 1; f < diffs.length; f++) {
+    const d = diffs[f]; if (d < thr) continue;
+    if (d < (diffs[f - 1] || 0) || d < (diffs[f + 1] || 0)) continue;         // 이웃 중 가장 큰 프레임만
+    let s = 0, k = 0;
+    for (let j = f - 8; j <= f + 8; j++) if (j > 0 && j < diffs.length && Math.abs(j - f) > 1) { s += diffs[j]; k++; }
+    if (k && d < 3 * (s / k) + 0.02) continue;
+    if (out.length && f - out[out.length - 1] < MIN) continue;
+    if (f < MIN || diffs.length - f < MIN) continue;
+    out.push(f);
+  }
+  return out;
+}
+function applyCutSensitivity() {
+  if (!state.cutDiffs) return;
+  state.cuts = cutsFromDiffs(state.cutDiffs, +$('cutSens').value);
+  state.cutOff = state.cutOff.filter(f => f === 0 || state.cuts.includes(f));
+  renderCuts();
+}
+function addCutHere() {
+  if (state.kind !== 'video' || state.busy) return;
+  const f = curFrame();
+  if (f <= 0 || state.cuts.includes(f)) { setStatus(f <= 0 ? '첫 프레임은 이미 컷의 시작입니다.' : `F ${f}는 이미 컷 경계입니다.`); return; }
+  state.cuts = [...state.cuts, f].sort((a, b) => a - b);
+  renderCuts(); commit(); setStatus(`F ${f}에서 새 컷 시작`);
+}
+
+/* ---------------- 되돌리기 / 다시 실행 ---------------- */
+// 효과·뎁스 보기·구간·컷 설정의 스냅샷. 모델·추정 해상도처럼 재추정이 필요한 값은 제외
+const UNDO_IDS = ['focus', 'aperture', 'band', 'near', 'look', 'invert', 'gamma', 'depthOut', 'dOutW', 'dOutH', 'dOutLock',
+  'fps', 'tIn', 'tOut', 'rangeSm', 'pixSm', 'outSrc', 'outDepth', 'outFx', 'cutSens', 'autoEst', 'loopRange'];
+const hist = { list: [], i: -1 };
+function snapshot() {
+  const v = {};
+  for (const id of UNDO_IDS) { const el = $(id); v[id] = el.type === 'checkbox' ? el.checked : el.value; }
+  return { v, focusPt: state.focusPt ? state.focusPt.slice() : null, cuts: state.cuts.slice(), cutOff: state.cutOff.slice() };
+}
+function updateUndoUI() {
+  $('undoB').disabled = hist.i <= 0; $('redoB').disabled = hist.i >= hist.list.length - 1;
+  $('undoB').title = `되돌리기 (⌘Z / Ctrl+Z) · ${Math.max(0, hist.i)}단계`;
+}
+function resetHistory() { hist.list = [JSON.stringify(snapshot())]; hist.i = 0; updateUndoUI(); }
+function commit() {
+  const s = JSON.stringify(snapshot());
+  if (hist.list[hist.i] === s) return;
+  hist.list = hist.list.slice(0, hist.i + 1); hist.list.push(s);
+  if (hist.list.length > 200) hist.list.shift();
+  hist.i = hist.list.length - 1; updateUndoUI();
+}
+function applySnapshot(str) {
+  const s = JSON.parse(str);
+  for (const id of UNDO_IDS) { const el = $(id); if (el.type === 'checkbox') el.checked = s.v[id]; else el.value = s.v[id]; }
+  state.focusPt = s.focusPt; state.cuts = s.cuts; state.cutOff = s.cutOff;
+  for (const id of LABEL_IDS) updLabel(id);
+  paintDepth(); updateDepthOut(); updateRangeInfo(); renderCuts(); schedule();
+}
+function undo() { if (hist.i <= 0 || state.busy) return; hist.i--; applySnapshot(hist.list[hist.i]); updateUndoUI(); setStatus(`되돌리기 · ${hist.i}단계 남음`); }
+function redo() { if (hist.i >= hist.list.length - 1 || state.busy) return; hist.i++; applySnapshot(hist.list[hist.i]); updateUndoUI(); setStatus('다시 실행'); }
 
 /* ---------------- UI wiring ---------------- */
-for (const id of ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm', 'gamma']) {
-  const el = $(id), out = $(id + 'V');
-  const upd = () => { if (out) out.textContent = (+el.value).toFixed(id === 'aperture' ? 0 : 2); schedule(); };
-  el.addEventListener('input', upd); upd();
-}
+const LABEL_IDS = ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm', 'gamma', 'cutSens'];
+function updLabel(id) { const out = $(id + 'V'); if (out) out.textContent = (+$(id).value).toFixed(id === 'aperture' || id === 'cutSens' ? 0 : 2); }
+for (const id of LABEL_IDS) { $(id).addEventListener('input', () => { updLabel(id); schedule(); }); updLabel(id); }
+$('cutSens').addEventListener('input', applyCutSensitivity);
+// 사용자가 값을 확정하면 (슬라이더를 놓을 때, 선택·체크·숫자 입력 후) 한 단계로 기록
+document.querySelector('aside').addEventListener('change', e => { if (UNDO_IDS.includes(e.target.id)) commit(); });
+$('undoB').addEventListener('click', undo);
+$('redoB').addEventListener('click', redo);
+$('detectCuts').addEventListener('click', detectCuts);
+$('addCut').addEventListener('click', addCutHere);
+$('runCuts').addEventListener('click', runCuts);
+$('fps').addEventListener('change', () => { state.cutDiffs = null; renderCuts(); });
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const t = e.target, tag = (t.tagName || '').toLowerCase();
+  if ((tag === 'input' && (t.type === 'number' || t.type === 'text')) || tag === 'textarea') return;   // 숫자 칸은 브라우저 기본 되돌리기
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
+});
 $('look').addEventListener('change', schedule);
 // 뎁스 값(흰색 = 가까움, 반전·감마 반영)을 0~1 위치에서 읽기
 function depthAtPt(pt) {
@@ -805,18 +989,21 @@ document.addEventListener('keydown', e => {
   if (state.kind !== 'video' || state.busy) return;
   const tag = (e.target.tagName || '').toLowerCase();
   if ((tag === 'input' && e.target.type !== 'checkbox') || tag === 'select' || tag === 'textarea') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === ' ') { e.preventDefault(); state.playing ? pause() : play(); }
   else if (k === 'arrowleft') { e.preventDefault(); if (state.playing) pause(); goToFrame(curFrame() - (e.shiftKey ? 10 : 1)); }
   else if (k === 'arrowright') { e.preventDefault(); if (state.playing) pause(); goToFrame(curFrame() + (e.shiftKey ? 10 : 1)); }
   else if (k === 'i') setIn();
   else if (k === 'o') setOut();
+  else if (k === 'k') addCutHere();
 });
 view.addEventListener('click', e => {
   if (!state.depth || splitDragged) { splitDragged = false; return; }
   const r = view.getBoundingClientRect();
   state.focusPt = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
   $('focus').value = depthAtPt(state.focusPt); $('focus').dispatchEvent(new Event('input'));
+  commit();
 });
 $('saveDepth').addEventListener('click', async () => download(new Blob([await canvasPNG(depthForExport())], { type: 'image/png' }), 'depth.png'));
 $('saveFx').addEventListener('click', async () => { render(true); const png = await canvasPNG(view); render(); download(new Blob([png], { type: 'image/png' }), 'fx.png'); });
@@ -839,11 +1026,13 @@ async function loadSample() {
     if (!state.depth) return;
     state.focusPt = SAMPLE.focusPoint.slice();
     $('focus').value = SAMPLE.focus; $('focus').dispatchEvent(new Event('input'));
+    resetHistory();
     setStatus(`샘플 영상 (${SAMPLE.name}) · 내 이미지·영상을 끌어놓거나 '파일 선택'으로 바꾸세요`);
   } catch (e) { console.warn('sample', e); }
 }
+resetHistory();
 loadSample();
-window.__depthStudio = { state, loadSource }; // for debugging
+window.__depthStudio = { state, loadSource, cutsFromDiffs, undo, redo }; // for debugging
 </script>
 </body>
 </html>
