@@ -76,7 +76,7 @@ a.dl{color:var(--accent);font-size:12px}
 @media (max-width:760px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{max-height:45vh}}
 </style>
 </head>
-<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 10:02</div>
+<body><div style="position:fixed;top:6px;right:8px;z-index:99999;background:#e5484d;color:#fff;font:600 11px/1.6 system-ui,sans-serif;padding:0 8px;border-radius:4px;pointer-events:none">DEV · 12-17 16:42</div>
 <div class="app">
 <aside>
   <div class="toprow">
@@ -106,9 +106,18 @@ a.dl{color:var(--accent);font-size:12px}
         </select>
       </label>
       <label>추정 해상도 (긴 변)
-        <select id="inferRes"><option>518</option><option selected>768</option><option>1024</option></select>
+        <select id="inferRes">
+          <option value="518">518 · 빠름 (모델 학습 크기)</option>
+          <option value="770">770</option>
+          <option value="1036" selected>1036 · 기본</option>
+          <option value="1400">1400 · 실험 (느림)</option>
+          <option value="1918">1918 · 실험 (아주 느림)</option>
+        </select>
       </label>
-      <div class="hint">추정 해상도 = 모델이 보는 크기 (디테일). 파일 크기는 아래 '뎁스 PNG 크기'로 정합니다.</div>
+      <div class="hint">추정 해상도 = 모델이 실제로 보는 크기 (디테일). 바꾸면 다시 추정하세요. 1400 이상은 디테일이 늘지만 앞뒤 관계가 흐트러지거나 GPU 메모리가 모자랄 수 있습니다. 파일 크기는 아래 '뎁스 PNG 크기'로 정합니다.</div>
+      <label class="row"><input id="refine" type="checkbox" checked> 원본 경계에 맞추기 (업샘플링)</label>
+      <label><span class="kv">경계 맞춤 강도 <b id="refineAmtV">5</b></span><input id="refineAmt" type="range" min="1" max="10" step="1" value="5"></label>
+      <div class="hint">뎁스를 원본 크기로 늘릴 때 원본 영상의 색 경계를 따라 다시 맞춥니다 (guided filter, 재추정 불필요). 강할수록 경계가 원본에 붙지만 무늬·질감이 뎁스에 묻어날 수 있습니다.</div>
     </div>
     <label>뎁스 PNG 크기 (내보내기)
       <select id="depthOut">
@@ -123,6 +132,10 @@ a.dl{color:var(--accent);font-size:12px}
     </div>
     <label class="row" id="dOutLockRow" hidden><input id="dOutLock" type="checkbox" checked> 원본 비율 유지</label>
     <div class="hint" id="depthOutInfo"></div>
+    <label>뎁스 PNG 비트
+      <select id="depthBits"><option value="16" selected>16-bit · 밴딩 없음</option><option value="8">8-bit</option></select>
+    </label>
+    <div class="hint">16-bit는 회색 단계가 65,536개라 완만한 면에 줄무늬(밴딩)가 없습니다. AE 프로젝트를 16 bpc 이상으로 두어야 효과가 있습니다.</div>
     <div id="fileOpts" hidden>
       <label>뎁스맵 (이미지 / 같은 길이의 영상)<input id="depthFile" type="file" accept="image/*,video/*"></label>
       <div class="hint">흰색 = 가까움 기준. 반대라면 아래 '반전'을 켜세요.</div>
@@ -402,7 +415,7 @@ function prepCanvases(w, h) {
 async function loadSource(file) {
   if (!file) return;
   const url = URL.createObjectURL(file);
-  state.depth = null; state.prev = null; state.lo = state.hi = null; state.depthT = null;
+  state.depth = null; state.disp = null; state.prev = null; state.lo = state.hi = null; state.depthT = null;
   state.cuts = []; state.cutOff = []; state.cutDiffs = null;
   if (state.playing) pause();
   if (file.type.startsWith('video')) {
@@ -486,22 +499,146 @@ function writeDepthCanvas(d, w, h) {
   state.depth = d; state.dw = w; state.dh = h;
   paintDepth(); $('saveDepth').disabled = false;
 }
-// state.depth(0~1 실수) → 반전·감마 적용 → 8-bit 캔버스·텍스처. 감마를 8-bit로 바꾸기 전에 걸어 계단을 키우지 않음
+// state.depth(0~1 실수, 모델 해상도) → 반전·감마 적용 (8-bit로 바꾸기 전에 실수로 걸어 계단을 키우지 않음)
+function processedDepth() {
+  const d = state.depth, inv = $('invert').checked, g = +$('gamma').value, out = new Float32Array(d.length);
+  for (let i = 0; i < d.length; i++) { let v = inv ? 1 - d[i] : d[i]; if (g !== 1) v = Math.pow(Math.max(0, v), g); out[i] = v; }
+  return out;
+}
+const refineOn = () => $('refine').checked && $('depthMode').value === 'ai';
+// 미리보기용 뎁스: 경계 맞춤이 켜져 있으면 미리보기 크기로 원본 경계에 맞춰 늘림 → state.disp (초점 읽기도 이 값)
 function paintDepth() {
   if (!state.depth) return;
-  const d = state.depth, w = state.dw, h = state.dh, inv = $('invert').checked, g = +$('gamma').value;
+  let d = processedDepth(), w = state.dw, h = state.dh;
+  if (refineOn() && depthValid() && (w !== state.w || h !== state.h)) {
+    d = guidedUpsample(d, w, h, frameCanvas, state.w, state.h); w = state.w; h = state.h;
+  }
+  state.disp = { d, w, h };
   depthCanvas.width = w; depthCanvas.height = h;
   const im = dctx.createImageData(w, h);
-  for (let i = 0, j = 0; i < d.length; i++, j += 4) {
-    let v = inv ? 1 - d[i] : d[i]; if (g !== 1) v = Math.pow(Math.max(0, v), g);
-    im.data[j] = im.data[j + 1] = im.data[j + 2] = Math.round(v * 255); im.data[j + 3] = 255;
-  }
+  for (let i = 0, j = 0; i < d.length; i++, j += 4) { im.data[j] = im.data[j + 1] = im.data[j + 2] = Math.round(d[i] * 255); im.data[j + 3] = 255; }
   dctx.putImageData(im, 0, 0);
   uploadDepth();
 }
+
+/* ---------------- guided upsampling (fast color guided filter, He et al.) ----------------
+   저해상 뎁스 p (pw×ph)를 원본 src를 가이드로 W×H로 늘림: 저해상에서 q = a·I + b 의 계수를 구하고
+   계수만 쌍선형으로 늘린 뒤 고해상 원본 색에 곱함 → 뎁스 경계가 원본 윤곽을 따라감. */
+const gCanvas = document.createElement('canvas'), gctx = gCanvas.getContext('2d', { willReadFrequently: true });
+function srcPixels(src, W, H) {
+  gCanvas.width = W; gCanvas.height = H;
+  gctx.imageSmoothingEnabled = true; gctx.imageSmoothingQuality = 'high';
+  gctx.drawImage(src, 0, 0, W, H);
+  return gctx.getImageData(0, 0, W, H).data;
+}
+function boxMean(a, w, h, r) {   // 가장자리는 창 안의 개수로 나눔
+  const t = new Float32Array(a.length), o = new Float32Array(a.length);
+  for (let y = 0; y < h; y++) {
+    const row = y * w; let s = 0;
+    for (let x = 0; x <= Math.min(r, w - 1); x++) s += a[row + x];
+    for (let x = 0; x < w; x++) {
+      const x0 = x - r, x1 = x + r;
+      t[row + x] = s / (Math.min(x1, w - 1) - Math.max(x0, 0) + 1);
+      if (x1 + 1 < w) s += a[row + x1 + 1];
+      if (x0 >= 0) s -= a[row + x0];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = 0; y <= Math.min(r, h - 1); y++) s += t[y * w + x];
+    for (let y = 0; y < h; y++) {
+      const y0 = y - r, y1 = y + r;
+      o[y * w + x] = s / (Math.min(y1, h - 1) - Math.max(y0, 0) + 1);
+      if (y1 + 1 < h) s += t[(y1 + 1) * w + x];
+      if (y0 >= 0) s -= t[y0 * w + x];
+    }
+  }
+  return o;
+}
+function guidedUpsample(p, pw, ph, src, W, H) {
+  const n = pw * ph, lo = srcPixels(src, pw, ph);
+  const R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) { R[i] = lo[j] / 255; G[i] = lo[j + 1] / 255; B[i] = lo[j + 2] / 255; }
+  const r = 3, eps = Math.pow(10, -1.5 - 0.3 * +$('refineAmt').value);   // 강도 1 → 0.016 (약), 5 → 0.001, 10 → 3e-5 (강)
+  const mul = (a, b) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[i] * b[i]; return o; };
+  const mR = boxMean(R, pw, ph, r), mG = boxMean(G, pw, ph, r), mB = boxMean(B, pw, ph, r), mP = boxMean(p, pw, ph, r);
+  const mRP = boxMean(mul(R, p), pw, ph, r), mGP = boxMean(mul(G, p), pw, ph, r), mBP = boxMean(mul(B, p), pw, ph, r);
+  const mRR = boxMean(mul(R, R), pw, ph, r), mRG = boxMean(mul(R, G), pw, ph, r), mRB = boxMean(mul(R, B), pw, ph, r);
+  const mGG = boxMean(mul(G, G), pw, ph, r), mGB = boxMean(mul(G, B), pw, ph, r), mBB = boxMean(mul(B, B), pw, ph, r);
+  const aR = new Float32Array(n), aG = new Float32Array(n), aB = new Float32Array(n), b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const cr = mRP[i] - mR[i] * mP[i], cg = mGP[i] - mG[i] * mP[i], cb = mBP[i] - mB[i] * mP[i];
+    const rr = mRR[i] - mR[i] * mR[i] + eps, rg = mRG[i] - mR[i] * mG[i], rb = mRB[i] - mR[i] * mB[i];
+    const gg = mGG[i] - mG[i] * mG[i] + eps, gb = mGB[i] - mG[i] * mB[i], bb = mBB[i] - mB[i] * mB[i] + eps;
+    // 3×3 대칭 행렬의 역행렬 (여인수)
+    const i00 = gg * bb - gb * gb, i01 = rb * gb - rg * bb, i02 = rg * gb - rb * gg;
+    const i11 = rr * bb - rb * rb, i12 = rb * rg - rr * gb, i22 = rr * gg - rg * rg;
+    const det = rr * i00 + rg * i01 + rb * i02;
+    const x = (i00 * cr + i01 * cg + i02 * cb) / det, y = (i01 * cr + i11 * cg + i12 * cb) / det, z = (i02 * cr + i12 * cg + i22 * cb) / det;
+    aR[i] = x; aG[i] = y; aB[i] = z; b[i] = mP[i] - x * mR[i] - y * mG[i] - z * mB[i];
+  }
+  const AR = boxMean(aR, pw, ph, r), AG = boxMean(aG, pw, ph, r), AB = boxMean(aB, pw, ph, r), BB = boxMean(b, pw, ph, r);
+  const hi = srcPixels(src, W, H), out = new Float32Array(W * H);
+  const sx = pw / W, sy = ph / H;
+  const xi = new Int32Array(W), xf = new Float32Array(W);
+  for (let x = 0; x < W; x++) { const fx = Math.min(Math.max((x + 0.5) * sx - 0.5, 0), pw - 1); xi[x] = Math.min(Math.floor(fx), pw - 2 < 0 ? 0 : pw - 2); xf[x] = fx - xi[x]; }
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(Math.max((y + 0.5) * sy - 0.5, 0), ph - 1); const y0 = Math.min(Math.floor(fy), ph - 2 < 0 ? 0 : ph - 2), wy = fy - y0;
+    const r0 = y0 * pw, r1 = Math.min(y0 + 1, ph - 1) * pw;
+    for (let x = 0; x < W; x++) {
+      const x0 = xi[x], x1 = Math.min(x0 + 1, pw - 1), wx = xf[x];
+      const k00 = (1 - wx) * (1 - wy), k01 = wx * (1 - wy), k10 = (1 - wx) * wy, k11 = wx * wy;
+      const a = r0 + x0, bq = r0 + x1, c = r1 + x0, d = r1 + x1;
+      const ar = AR[a] * k00 + AR[bq] * k01 + AR[c] * k10 + AR[d] * k11;
+      const ag = AG[a] * k00 + AG[bq] * k01 + AG[c] * k10 + AG[d] * k11;
+      const ab = AB[a] * k00 + AB[bq] * k01 + AB[c] * k10 + AB[d] * k11;
+      const bv = BB[a] * k00 + BB[bq] * k01 + BB[c] * k10 + BB[d] * k11;
+      const o = y * W + x, j = o * 4;
+      const v = ar * hi[j] / 255 + ag * hi[j + 1] / 255 + ab * hi[j + 2] / 255 + bv;
+      out[o] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+  }
+  return out;
+}
+function bilinear(p, pw, ph, W, H) {
+  const out = new Float32Array(W * H), sx = pw / W, sy = ph / H;
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(Math.max((y + 0.5) * sy - 0.5, 0), ph - 1), y0 = Math.floor(fy), y1 = Math.min(y0 + 1, ph - 1), wy = fy - y0;
+    for (let x = 0; x < W; x++) {
+      const fx = Math.min(Math.max((x + 0.5) * sx - 0.5, 0), pw - 1), x0 = Math.floor(fx), x1 = Math.min(x0 + 1, pw - 1), wx = fx - x0;
+      out[y * W + x] = (p[y0 * pw + x0] * (1 - wx) + p[y0 * pw + x1] * wx) * (1 - wy) + (p[y1 * pw + x0] * (1 - wx) + p[y1 * pw + x1] * wx) * wy;
+    }
+  }
+  return out;
+}
+// 16-bit 그레이스케일 PNG (캔버스는 8-bit만 되므로 직접 인코딩, Sub 필터 + zlib)
+async function png16(d, W, H) {
+  const stride = W * 2 + 1, raw = new Uint8Array(stride * H), row = new Uint8Array(W * 2);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) { const v = Math.round(Math.min(1, Math.max(0, d[y * W + x])) * 65535); row[x * 2] = v >> 8; row[x * 2 + 1] = v & 255; }
+    const o = y * stride; raw[o] = 1;
+    for (let i = 0; i < row.length; i++) raw[o + 1 + i] = (row[i] - (i >= 2 ? row[i - 2] : 0)) & 255;
+  }
+  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const chunk = (type, data) => {
+    const td = new Uint8Array(4 + data.length); td.set(new TextEncoder().encode(type)); td.set(data, 4);
+    const c = new Uint8Array(12 + data.length), v = new DataView(c.buffer);
+    v.setUint32(0, data.length); c.set(td, 4); v.setUint32(8 + data.length, crc32(td)); return c;
+  };
+  const ih = new Uint8Array(13), iv = new DataView(ih.buffer);
+  iv.setUint32(0, W); iv.setUint32(4, H); ih[8] = 16; ih[9] = 0;   // 16-bit, grayscale
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', z), chunk('IEND', new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((s, q) => s + q.length, 0)); let o = 0;
+  for (const q of parts) { out.set(q, o); o += q.length; }
+  return out;
+}
 async function estimateCurrent(temporal) {
   const est = await getEstimator();
-  const [iw, ih] = fitSize(state.w, state.h, +$('inferRes').value);
+  // transformers.js의 DPT 전처리는 기본으로 짧은 변 ≈518로 다시 줄임 → 모델 입력 크기를 직접 지정 (14의 배수, 비율 유지)
+  let [iw, ih] = fitSize(state.w, state.h, +$('inferRes').value);
+  iw = Math.max(14, Math.round(iw / 14) * 14); ih = Math.max(14, Math.round(ih / 14) * 14);
+  const ip = est.processor && (est.processor.image_processor || est.processor);
+  if (ip) ip.size = { width: iw, height: ih };
   inferCanvas.width = iw; inferCanvas.height = ih;
   ictx.drawImage(frameCanvas, 0, 0, iw, ih);
   const img = RawImage.fromCanvas ? RawImage.fromCanvas(inferCanvas) : await RawImage.fromURL(inferCanvas.toDataURL());
@@ -509,8 +646,8 @@ async function estimateCurrent(temporal) {
   const t = out.predicted_depth;
   const [h, w] = t.dims.slice(-2);
   const d = normalize(t.data, w, h, temporal);
+  state.depthT = state.t;   // 먼저 표시해야 paintDepth의 경계 맞춤이 이 프레임으로 동작
   writeDepthCanvas(d, w, h);
-  state.depthT = state.t;
 }
 function drawUserDepth(src) {
   const w = state.w, h = state.h;
@@ -574,12 +711,17 @@ function updateDepthOut(from) {
     ? `뎁스 PNG ${w}×${h} · 원본 ${state.sw}×${state.sh}` + (w === state.sw && h === state.sh ? ' (같은 크기: AE에서 그대로 겹침)'
       : Math.abs(w / h - state.sw / state.sh) < 0.002 ? ' (비율 같음: AE에서 늘려 맞춤)' : ' · 비율이 달라 AE에서 늘어납니다') : '';
 }
-function depthForExport() {
-  const [ow, oh] = depthOutSize();
+// 뎁스 PNG 바이트: 원본 경계 맞춤은 원본 해상도 프레임(영상·이미지 자체)을 가이드로, 8 / 16-bit
+async function depthPNG() {
+  const [ow, oh] = depthOutSize(), p = processedDepth(), pw = state.dw, ph = state.dh;
+  const src = state.kind === 'video' ? vid : state.srcImg;
+  const d = refineOn() && src ? guidedUpsample(p, pw, ph, src, ow, oh) : bilinear(p, pw, ph, ow, oh);
+  if ($('depthBits').value === '16') return png16(d, ow, oh);
   exportCanvas.width = ow; exportCanvas.height = oh;
-  const x = exportCanvas.getContext('2d'); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
-  x.drawImage(depthCanvas, 0, 0, ow, oh);   // 반전·감마는 depthCanvas에 이미 반영
-  return exportCanvas;
+  const x = exportCanvas.getContext('2d'), im = x.createImageData(ow, oh);
+  for (let i = 0, j = 0; i < d.length; i++, j += 4) { im.data[j] = im.data[j + 1] = im.data[j + 2] = Math.round(d[i] * 255); im.data[j + 3] = 255; }
+  x.putImageData(im, 0, 0);
+  return canvasPNG(exportCanvas);
 }
 
 /* ---------------- batch ---------------- */
@@ -693,7 +835,7 @@ async function runRanges(ranges, asCuts) {
         render(true);
         const num = String(frame).padStart(5, '0');
         if (wantS) zip.add(`src/src_${num}.png`, await canvasPNG(frameCanvas));
-        if (wantD) zip.add(`depth/depth_${num}.png`, await canvasPNG(depthForExport()));
+        if (wantD) zip.add(`depth/depth_${num}.png`, await depthPNG());
         if (wantF) zip.add(`fx/fx_${num}.png`, await canvasPNG(view));
         done++;
         const el = (performance.now() - t0) / 1000, eta = el / done * (n - done);
@@ -806,7 +948,7 @@ function addCutHere() {
 
 /* ---------------- 되돌리기 / 다시 실행 ---------------- */
 // 효과·뎁스 보기·구간·컷 설정의 스냅샷. 모델·추정 해상도처럼 재추정이 필요한 값은 제외
-const UNDO_IDS = ['focus', 'aperture', 'band', 'near', 'look', 'invert', 'gamma', 'depthOut', 'dOutW', 'dOutH', 'dOutLock',
+const UNDO_IDS = ['focus', 'aperture', 'band', 'near', 'look', 'invert', 'gamma', 'refine', 'refineAmt', 'depthBits', 'depthOut', 'dOutW', 'dOutH', 'dOutLock',
   'fps', 'tIn', 'tOut', 'rangeSm', 'pixSm', 'outSrc', 'outDepth', 'outFx', 'cutSens', 'autoEst', 'loopRange'];
 const hist = { list: [], i: -1 };
 function snapshot() {
@@ -837,8 +979,8 @@ function undo() { if (hist.i <= 0 || state.busy) return; hist.i--; applySnapshot
 function redo() { if (hist.i >= hist.list.length - 1 || state.busy) return; hist.i++; applySnapshot(hist.list[hist.i]); updateUndoUI(); setStatus('다시 실행'); }
 
 /* ---------------- UI wiring ---------------- */
-const LABEL_IDS = ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm', 'gamma', 'cutSens'];
-function updLabel(id) { const out = $(id + 'V'); if (out) out.textContent = (+$(id).value).toFixed(id === 'aperture' || id === 'cutSens' ? 0 : 2); }
+const LABEL_IDS = ['focus', 'aperture', 'band', 'near', 'rangeSm', 'pixSm', 'gamma', 'cutSens', 'refineAmt'];
+function updLabel(id) { const out = $(id + 'V'); if (out) out.textContent = (+$(id).value).toFixed(id === 'aperture' || id === 'cutSens' || id === 'refineAmt' ? 0 : 2); }
 for (const id of LABEL_IDS) { $(id).addEventListener('input', () => { updLabel(id); schedule(); }); updLabel(id); }
 $('cutSens').addEventListener('input', applyCutSensitivity);
 // 사용자가 값을 확정하면 (슬라이더를 놓을 때, 선택·체크·숫자 입력 후) 한 단계로 기록
@@ -860,6 +1002,7 @@ document.addEventListener('keydown', e => {
 $('look').addEventListener('change', schedule);
 // 뎁스 값(흰색 = 가까움, 반전·감마 반영)을 0~1 위치에서 읽기
 function depthAtPt(pt) {
+  if (state.disp) { const { d, w, h } = state.disp; return d[Math.min(h - 1, Math.max(0, Math.floor(pt[1] * h))) * w + Math.min(w - 1, Math.max(0, Math.floor(pt[0] * w)))]; }
   const x = Math.min(state.dw - 1, Math.max(0, Math.floor(pt[0] * state.dw))), y = Math.min(state.dh - 1, Math.max(0, Math.floor(pt[1] * state.dh)));
   let v = state.depth[y * state.dw + x];
   if ($('invert').checked) v = 1 - v;
@@ -868,6 +1011,9 @@ function depthAtPt(pt) {
 // 반전·감마가 바뀌면 클릭한 점의 초점도 다시 읽음
 function refocus() { paintDepth(); if (state.focusPt && state.depth) { $('focus').value = depthAtPt(state.focusPt); $('focus').dispatchEvent(new Event('input')); } schedule(); }
 $('invert').addEventListener('change', refocus);
+$('refine').addEventListener('change', refocus);
+$('refineAmt').addEventListener('change', refocus);
+$('inferRes').addEventListener('change', () => { if (state.depth) setStatus('추정 해상도를 바꿨습니다 · 다시 깊이 추정하면 반영됩니다', 'warn'); });
 $('gamma').addEventListener('input', refocus);
 // slider moved by hand → the clicked point no longer defines focus
 $('focus').addEventListener('input', e => { if (e.isTrusted) state.focusPt = null; });
@@ -1005,7 +1151,7 @@ view.addEventListener('click', e => {
   $('focus').value = depthAtPt(state.focusPt); $('focus').dispatchEvent(new Event('input'));
   commit();
 });
-$('saveDepth').addEventListener('click', async () => download(new Blob([await canvasPNG(depthForExport())], { type: 'image/png' }), 'depth.png'));
+$('saveDepth').addEventListener('click', async () => download(new Blob([await depthPNG()], { type: 'image/png' }), 'depth.png'));
 $('saveFx').addEventListener('click', async () => { render(true); const png = await canvasPNG(view); render(); download(new Blob([png], { type: 'image/png' }), 'fx.png'); });
 const stage = $('stage');
 stage.addEventListener('dragover', e => e.preventDefault());
